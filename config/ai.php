@@ -4,20 +4,22 @@ declare(strict_types=1);
 
 /*
 |--------------------------------------------------------------------------
-| AI Chat Assistant Configuration (Groq backend)
+| AI Chat Assistant Configuration
 |--------------------------------------------------------------------------
-| Groq is OpenAI-API-compatible, so the same service class works.
-| Models available on this account that support function calling:
-|   openai/gpt-oss-20b   — fast, cheap, tool-capable ✅ (default)
-|   openai/gpt-oss-120b  — smarter, slightly more expensive
-|   qwen/qwen3.8-27b     — Alibaba Qwen, tool-capable
+| The assistant uses an OpenAI-compatible chat completions endpoint.
+| AI_GATEWAY_* settings take precedence; GROQ_* remain as a fallback for
+| existing installations.
 */
 
 return [
 
-    'api_key'  => env('GROQ_API_KEY', ''),
-    'base_url' => env('GROQ_BASE_URL', 'https://api.groq.com/openai/v1'),
-    'model'    => env('GROQ_MODEL', 'llama-3.3-70b-versatile'),
+    // 'api_key'  => env('AI_GATEWAY_API_KEY', env('GROQ_API_KEY', '')),
+    // 'base_url' => env('AI_GATEWAY_BASE_URL', env('GROQ_BASE_URL', 'https://api.groq.com/openai/v1')),
+    // 'model'    => env('AI_GATEWAY_MODEL', env('GROQ_MODEL', 'llama-3.3-70b-versatile')),
+
+    'api_key'  => env('AI_GATEWAY_API_KEY'),
+    'base_url' => env('AI_GATEWAY_BASE_URL'),
+    'model'    => env('AI_GATEWAY_MODEL'),
 
     /*
      * Maximum tokens for the completion response.

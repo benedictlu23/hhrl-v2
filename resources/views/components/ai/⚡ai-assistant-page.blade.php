@@ -101,7 +101,7 @@ new class extends Component
         $conversation = AiConversation::create([
             'user_id' => $user->id,
             'title'   => 'New Conversation',
-            'model'   => config('deepseek.model', 'deepseek-chat'),
+            'model'   => config('ai.model', 'llama-3.3-70b-versatile'),
         ]);
 
         $this->conversationId = $conversation->id;
@@ -173,7 +173,7 @@ new class extends Component
             /** @var User $admin */
             $admin    = Auth::user();
             $registry = new McpFunctionRegistry($admin);
-            $deepseek = app(AiService::class);
+            $ai = app(AiService::class);
             $tools    = $registry->definitions();
 
             $messages = $this->buildApiMessages($text);
@@ -181,7 +181,7 @@ new class extends Component
             $totalPrompt = 0;
             $totalCompletion = 0;
 
-            $result = $deepseek->chat($messages, $tools, function (string $chunk) use ($lastIndex, &$accumulated): void {
+            $result = $ai->chat($messages, $tools, function (string $chunk) use ($lastIndex, &$accumulated): void {
                 $accumulated .= $chunk;
                 $this->history[$lastIndex]['content'] = $accumulated;
             });
@@ -221,7 +221,7 @@ new class extends Component
                 }
 
                 $accumulated = '';
-                $result = $deepseek->chat($loopMessages, $tools, function (string $chunk) use ($lastIndex, &$accumulated): void {
+                $result = $ai->chat($loopMessages, $tools, function (string $chunk) use ($lastIndex, &$accumulated): void {
                     $accumulated .= $chunk;
                     $this->history[$lastIndex]['content'] = $accumulated;
                 });
