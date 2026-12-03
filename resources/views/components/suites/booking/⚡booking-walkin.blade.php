@@ -7,6 +7,7 @@ use App\Models\Suite\RoomAddonService as AddonService;
 use App\Models\Suite\RoomBooking as Booking;
 use App\Models\Suite\RoomBookingAddon as BookingAddon;
 use App\Models\Suite\RoomPaymentMethod;
+use App\Models\Suite\ResortSetting;
 use App\Models\Suite\Room;
 use App\Models\Suite\RoomCategory;
 use App\Models\User;
@@ -41,17 +42,67 @@ new class extends Component
 
     public function mount(): void
     {
-        $this->checkIn = now()->format('Y-m-d\TH:i');
-        $this->checkOut = now()->addDay()->format('Y-m-d\TH:i');
+        $requestedType = request('booking_type');
+        if (in_array($requestedType, ['overnight', 'day_pass'], true)) {
+            $this->bookingType = $requestedType;
+        }
+
+        $requestedRoomId = request('room_id') ? (int) request('room_id') : null;
+        $room = $requestedRoomId ? Room::find($requestedRoomId) : null;
+        if ($room) {
+            $this->selectedRoomId = $room->id;
+            if ($room->booking_type === 'day_pass') {
+                $this->bookingType = 'day_pass';
+            } elseif ($room->booking_type === 'overnight') {
+                $this->bookingType = 'overnight';
+            }
+        }
+
+        $requestedCheckIn = request('check_in');
+        $baseDate = $requestedCheckIn ? Carbon::parse($requestedCheckIn)->startOfDay() : today();
+        $schedule = $this->resolvedSchedule($room);
+
+        $this->checkIn = $baseDate->copy()->setTimeFromTimeString($schedule['check_in'])->format('Y-m-d\TH:i');
+        $outDate = $this->bookingType === 'day_pass' ? $baseDate->copy() : $baseDate->copy()->addDay();
+        $this->checkOut = $outDate->setTimeFromTimeString($schedule['check_out'])->format('Y-m-d\TH:i');
+        $this->checkInNow = $baseDate->isToday();
+    }
+
+    /**
+     * @return array{check_in: string, check_out: string}
+     */
+    protected function resolvedSchedule(?Room $room = null): array
+    {
+        $room = $room ?? $this->selectedRoom;
+        if ($room) {
+            return $room->scheduleFor($this->bookingType);
+        }
+
+        if ($this->bookingType === 'day_pass') {
+            return [
+                'check_in' => Room::normalizeTimeString((string) ResortSetting::get('room_day_pass_check_in_time', '06:00')) ?? '06:00',
+                'check_out' => Room::normalizeTimeString((string) ResortSetting::get('room_day_pass_check_out_time', '18:00')) ?? '18:00',
+            ];
+        }
+
+        return [
+            'check_in' => Room::normalizeTimeString((string) ResortSetting::get('room_overnight_check_in_time', '14:00')) ?? '14:00',
+            'check_out' => Room::normalizeTimeString((string) ResortSetting::get('room_overnight_check_out_time', '12:00')) ?? '12:00',
+        ];
     }
 
     public function updatedBookingType(): void
     {
         $cIn = Carbon::parse($this->checkIn);
+        $schedule = $this->resolvedSchedule();
+        $this->checkIn = $cIn->copy()->startOfDay()->setTimeFromTimeString($schedule['check_in'])->format('Y-m-d\TH:i');
+
         if ($this->bookingType === 'day_pass') {
-            $this->checkOut = $cIn->copy()->setTime(17, 0)->format('Y-m-d\TH:i');
+            $this->checkOut = $cIn->copy()->startOfDay()->setTimeFromTimeString($schedule['check_out'])->format('Y-m-d\TH:i');
         } else {
-            $this->checkOut = $cIn->copy()->addDay()->setTime(12, 0)->format('Y-m-d\TH:i');
+            $cOut = Carbon::parse($this->checkOut);
+            $outDate = $cOut->startOfDay()->lte($cIn->copy()->startOfDay()) ? $cIn->copy()->addDay()->startOfDay() : $cOut->copy()->startOfDay();
+            $this->checkOut = $outDate->setTimeFromTimeString($schedule['check_out'])->format('Y-m-d\TH:i');
         }
     }
 
@@ -75,10 +126,12 @@ new class extends Component
 
     protected function validateDates(): void
     {
+        $schedule = $this->resolvedSchedule();
+
         try {
             $cIn = Carbon::parse($this->checkIn);
             if ($this->bookingType === 'day_pass') {
-                $this->checkOut = $cIn->copy()->setTime(17, 0)->format('Y-m-d\TH:i');
+                $this->checkOut = $cIn->copy()->startOfDay()->setTimeFromTimeString($schedule['check_out'])->format('Y-m-d\TH:i');
 
                 return;
             }
@@ -86,17 +139,30 @@ new class extends Component
             $cOut = Carbon::parse($this->checkOut);
 
             if ($cOut->lte($cIn)) {
-                $this->checkOut = $cIn->copy()->addDay()->setTime(12, 0)->format('Y-m-d\TH:i');
+                $this->checkOut = $cIn->copy()->addDay()->startOfDay()->setTimeFromTimeString($schedule['check_out'])->format('Y-m-d\TH:i');
             }
         } catch (\Throwable) {
-            $this->checkIn = now()->format('Y-m-d\TH:i');
-            $this->checkOut = now()->addDay()->format('Y-m-d\TH:i');
+            $this->checkIn = today()->setTimeFromTimeString($schedule['check_in'])->format('Y-m-d\TH:i');
+            $this->checkOut = ($this->bookingType === 'day_pass' ? today() : today()->addDay())
+                ->setTimeFromTimeString($schedule['check_out'])
+                ->format('Y-m-d\TH:i');
         }
     }
 
     public function selectRoom(int $roomId): void
     {
         $this->selectedRoomId = $roomId;
+        $room = Room::find($roomId);
+        if ($room) {
+            $schedule = $room->scheduleFor($this->bookingType);
+            $cIn = Carbon::parse($this->checkIn);
+            $cOut = Carbon::parse($this->checkOut);
+            $this->checkIn = $cIn->copy()->startOfDay()->setTimeFromTimeString($schedule['check_in'])->format('Y-m-d\TH:i');
+            $outDate = $this->bookingType === 'day_pass'
+                ? $cIn->copy()->startOfDay()
+                : ($cOut->copy()->startOfDay()->lte($cIn->copy()->startOfDay()) ? $cIn->copy()->addDay()->startOfDay() : $cOut->copy()->startOfDay());
+            $this->checkOut = $outDate->setTimeFromTimeString($schedule['check_out'])->format('Y-m-d\TH:i');
+        }
     }
 
     public function setAddonQty(int $addonId, int $qty): void
@@ -115,8 +181,8 @@ new class extends Component
         }
 
         try {
-            $cIn = Carbon::parse($this->checkIn);
-            $cOut = Carbon::parse($this->checkOut);
+            $cIn = Carbon::parse($this->checkIn)->startOfDay();
+            $cOut = Carbon::parse($this->checkOut)->startOfDay();
 
             return max(1, (int) $cIn->diffInDays($cOut));
         } catch (\Throwable) {
@@ -236,10 +302,16 @@ new class extends Component
     public function submitWalkin(): void
     {
         $isDayPass = $this->bookingType === 'day_pass';
+        $selectedUnit = $this->selectedRoomId ? Room::find($this->selectedRoomId) : null;
+        $schedule = $this->resolvedSchedule($selectedUnit);
+
         if ($isDayPass) {
             try {
                 $cIn = Carbon::parse($this->checkIn);
-                $this->checkOut = $cIn->copy()->setTime(17, 0)->format('Y-m-d\TH:i');
+                $cOutParsed = filled($this->checkOut) ? Carbon::parse($this->checkOut) : null;
+                if (! $cOutParsed || $cOutParsed->toDateString() !== $cIn->toDateString() || $cOutParsed->lte($cIn)) {
+                    $this->checkOut = $cIn->copy()->startOfDay()->setTimeFromTimeString($schedule['check_out'])->format('Y-m-d\TH:i');
+                }
             } catch (\Throwable) {
             }
         }
@@ -256,8 +328,12 @@ new class extends Component
                 $isDayPass
                     ? function ($attribute, $value, $fail) {
                         try {
-                            if (Carbon::parse($value)->toDateString() !== Carbon::parse($this->checkIn)->toDateString()) {
+                            $in = Carbon::parse($this->checkIn);
+                            $out = Carbon::parse($value);
+                            if ($out->toDateString() !== $in->toDateString()) {
                                 $fail('For Day Pass, the Check-Out date must match the Check-In date.');
+                            } elseif ($out->lte($in)) {
+                                $fail('For Day Pass, Check-Out time must be after Check-In time.');
                             }
                         } catch (\Throwable) {
                             $fail('Invalid date format.');
@@ -280,7 +356,7 @@ new class extends Component
         $cIn = Carbon::parse($this->checkIn);
         $cOut = Carbon::parse($this->checkOut);
 
-        if (! $room->isAvailableFor($cIn, $cOut)) {
+        if (! $room->isAvailableFor($cIn, $cOut, $this->bookingType)) {
             $this->addError('selectedRoomId', 'This room is not available for the selected dates.');
             return;
         }
@@ -438,7 +514,8 @@ new class extends Component
                                @readonly($bookingType === 'day_pass')
                                class="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500 @error('checkOut') border-red-400 @enderror {{ $bookingType === 'day_pass' ? 'bg-stone-100 text-stone-500 cursor-not-allowed border-dashed' : '' }}">
                         @if($bookingType === 'day_pass')
-                            <p class="text-[11px] text-amber-600 mt-1">Same-day departure (standard 5:00 PM check-out).</p>
+                            @php $daySchedule = $this->resolvedSchedule(); @endphp
+                            <p class="text-[11px] text-amber-600 mt-1">Same-day departure (default {{ Room::formatTimeLabel($daySchedule['check_in']) }} – {{ Room::formatTimeLabel($daySchedule['check_out']) }}).</p>
                         @endif
                         @error('checkOut') <span class="text-[11px] text-red-600">{{ $message }}</span> @enderror
                     </div>

@@ -1,41 +1,71 @@
 <?php
 
-use TallStackUi\Traits\Interactions;
-use Livewire\Component;
 use App\Models\Suite\HousekeepingLog;
 use App\Models\Suite\Room;
-use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use App\Models\User;
 use App\Services\Suite\HousekeepingService;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Validation\ValidationException;
+use Livewire\Component;
+use TallStackUi\Traits\Interactions;
 
 new class extends Component
 {
     use Interactions;
 
     public string $filter = 'all'; // all, mine, dirty, in_progress
+
     public ?int $activeLogIdForNote = null;
+
     public string $housekeeperNote = '';
+
     public ?string $flashMessage = null;
 
-    public function startCleaning(int $logId): void
+    public function startCleaning(HousekeepingService $service, int $logId): void
     {
-        $log = HousekeepingLog::find($logId);
-        if ($log) {
+        try {
             $user = auth()->user();
-            $log->update([
-                'status' => 'in_progress',
-                'user_id' => $log->user_id ?: $user?->id,
-                'staff_name' => $log->user_id ? $log->staff_name : ($user?->name ?? 'Housekeeper'),
+
+            $message = $service->startCleaning([
+                'id' => $logId,
+                'user_id' => $user?->id,
+                'user_name' => $user?->name ?? 'Housekeeper',
             ]);
-            $this->flashMessage = "Started cleaning Room {$log->room?->room_number}. Status updated to In Progress.";
+
+            $this->flashMessage = $message;
+            $this->toast()->success('Cleaning Started', $message)->send();
+        } catch (ValidationException $e) {
+            $message = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+            $this->toast()->error('Cannot Start Cleaning', $message)->send();
+        } catch (\Throwable $e) {
+            \Log::error('Housekeeping startCleaning failed: '.$e->getMessage());
+            $this->toast()->error('Error', 'Unable to start cleaning: '.$e->getMessage())->send();
         }
-        $this->startCleaning($logId);
+    }
+
+    public function assignStaff(HousekeepingService $service, int $logId, string $staffId): void
+    {
+        try {
+            $log = $service->assignStaff($logId, filled($staffId) ? (int) $staffId : null);
+            $unitLabel = ($log->room?->type ?? 'room') === 'cottage' ? 'Cottage' : 'Room';
+            $assignee = $log->staff_name ?: 'Unassigned';
+            $message = "{$unitLabel} {$log->room?->room_number} assigned to {$assignee}.";
+
+            $this->flashMessage = $message;
+            $this->toast()->success('Assignee Updated', $message)->send();
+        } catch (ValidationException $e) {
+            $message = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+            $this->toast()->error('Assignment Failed', $message)->send();
+        } catch (\Throwable $e) {
+            \Log::error('Housekeeping assignStaff failed: '.$e->getMessage());
+            $this->toast()->error('Error', 'Unable to assign staff: '.$e->getMessage())->send();
+        }
     }
 
     public function openConfirmModal(int $logId): void
     {
         $this->activeLogIdForNote = $logId;
         $this->housekeeperNote = '';
-        $this->cleaningConfirmLog($logId);
     }
 
     public function closeConfirmModal(): void
@@ -44,59 +74,53 @@ new class extends Component
         $this->housekeeperNote = '';
     }
 
-    public function confirmClean(int $logId): void
+    public function confirmClean(HousekeepingService $service, int $logId): void
     {
-        $log = HousekeepingLog::find($logId);
-        if ($log) {
-            $user = auth()->user();
-            $notes = $log->notes ?? '';
-            if (filled($this->housekeeperNote)) {
-                $notes = trim($notes.' | Housekeeper note: '.trim($this->housekeeperNote));
-            }
-            $notes = trim($notes.' | Confirmed clean by '.($user?->name ?? 'Housekeeper').' at '.now()->format('M d, Y h:i A'));
+        try {
+            $user = User::query()->find(auth()->id());
+            $log = $service->confirmClean($logId, $user, $this->housekeeperNote);
+            $unitLabel = ($log->room?->type ?? 'room') === 'cottage' ? 'Cottage' : 'Room';
+            $message = "{$unitLabel} {$log->room?->room_number} confirmed clean and marked as Available to occupy.";
 
-            $log->update([
-                'status' => 'clean',
-                'staff_name' => $user?->name ?? $log->staff_name,
-                'user_id' => $user?->id ?? $log->user_id,
-                'completed_at' => now(),
-                'notes' => $notes,
-            ]);
-
-            if ($log->room && $log->room->status === 'housekeeping') {
-                $log->room->update(['status' => 'available']);
-            }
-
-            $this->flashMessage = "Room {$log->room?->room_number} confirmed clean and marked as Available to occupy.";
+            $this->flashMessage = $message;
             $this->closeConfirmModal();
+            $this->toast()->success('Marked Clean', $message)->send();
+        } catch (\Throwable $e) {
+            \Log::error('Housekeeping confirmClean failed: '.$e->getMessage());
+            $this->toast()->error('Error', 'Unable to confirm clean: '.$e->getMessage())->send();
         }
     }
 
-    public function confirmRoomClean(int $roomId): void
+    public function confirmRoomClean(HousekeepingService $service, int $roomId): void
     {
-        $room = Room::find($roomId);
-        if ($room) {
-            $user = auth()->user();
-            $notes = 'Room inspected and cleared. | Confirmed clean by '.($user?->name ?? 'Housekeeper').' at '.now()->format('M d, Y h:i A');
+        try {
+            $user = User::query()->find(auth()->id());
+            $log = $service->confirmRoomClean($roomId, $user);
+            $unitLabel = ($log->room?->type ?? 'room') === 'cottage' ? 'Cottage' : 'Room';
+            $message = "{$unitLabel} {$log->room?->room_number} confirmed clean and marked as Available.";
 
-            HousekeepingLog::create([
-                'room_id' => $room->id,
-                'user_id' => $user?->id,
-                'staff_name' => $user?->name ?? 'Housekeeper',
-                'status' => 'clean',
-                'notes' => $notes,
-                'cleaning_timestamp' => now(),
-                'completed_at' => now(),
-            ]);
-
-            $room->update(['status' => 'available']);
-            $this->flashMessage = "Room {$room->room_number} confirmed clean and marked as Available.";
+            $this->flashMessage = $message;
+            $this->toast()->success('Marked Clean', $message)->send();
+        } catch (\Throwable $e) {
+            \Log::error('Housekeeping confirmRoomClean failed: '.$e->getMessage());
+            $this->toast()->error('Error', 'Unable to confirm room clean: '.$e->getMessage())->send();
         }
+    }
+
+    public function getStaffOptionsProperty(): EloquentCollection
+    {
+        return User::query()
+            ->whereIn('role', ['housekeeper', 'desk_staff', 'manager', 'admin'])
+            ->orderBy('name')
+            ->get();
     }
 
     public function getRoomsPendingCleaningProperty(): EloquentCollection
     {
-        return Room::with(['housekeepingLogs' => fn ($q) => $q->latest()->take(1)])
+        return Room::with([
+            'category',
+            'housekeepingLogs' => fn ($q) => $q->latest('created_at')->latest('id')->take(1),
+        ])
             ->where('status', 'housekeeping')
             ->orderBy('room_number')
             ->get();
@@ -105,63 +129,26 @@ new class extends Component
     public function getPendingLogsProperty(): EloquentCollection
     {
         $userId = auth()->id();
+
         return HousekeepingLog::with(['room', 'assignedTo'])
             ->whereIn('status', ['dirty', 'in_progress'])
             ->when($this->filter === 'mine', fn ($q) => $q->where('user_id', $userId))
             ->when($this->filter === 'dirty', fn ($q) => $q->where('status', 'dirty'))
             ->when($this->filter === 'in_progress', fn ($q) => $q->where('status', 'in_progress'))
             ->latest('cleaning_timestamp')
+            ->latest('id')
             ->get();
     }
 
     public function getCompletedTodayProperty(): EloquentCollection
     {
         return HousekeepingLog::with(['room', 'assignedTo'])
-            ->where('status', 'clean')
+            ->whereIn('status', ['clean', 'inspected'])
             ->whereDate('completed_at', today())
             ->latest('completed_at')
+            ->latest('id')
             ->take(10)
             ->get();
-    }
-
-    public function startCleaningLog(HousekeepingService $service, $id)
-    {
-        try {
-            $user = auth()->user();
-
-            $data = [
-                'housekeeping_log' => $id,
-                'user_id'   => $user->id,
-                'user_name' => $user->name,
-            ];
-            $result = $service->startCleaning($data);
-            $this->toast()->success($result)->send();
-
-        } catch (\Exception $e) {
-           \Log::error("Action Failed: " . $e->getMessage());
-            $this->toast()->error('Error', 'Something went wrong while saving: ' . $e->getMessage())->send();
-        }
-        
-    }
-    public function cleaningConfirmLog($id)
-    {
-        try {
-            $service = app(HousekeepingService::class);
-            $user = auth()->user();
-
-            $data = [
-                'housekeeping_log' => $id,
-                'user_id'   => $user->id,
-                'user_name' => $user->name,
-            ];
-            $result = $service->startCleaning($data);
-            $this->toast()->success($result)->send();
-
-        } catch (\Exception $e) {
-           \Log::error("Action Failed: " . $e->getMessage());
-            $this->toast()->error('Error', 'Something went wrong while saving: ' . $e->getMessage())->send();
-        }
-        
     }
 };
 ?>
@@ -234,11 +221,12 @@ new class extends Component
                     @php
                         $latestLog = $room->housekeepingLogs->first();
                         $isAssignedToMe = $latestLog && $latestLog->user_id === auth()->id();
+                        $isCottage = ($room->type ?? 'room') === 'cottage';
                     @endphp
                     <div class="px-6 py-5 flex flex-col md:flex-row md:items-center justify-between gap-4 {{ $isAssignedToMe ? 'bg-amber-50/40' : '' }}">
                         <div class="flex items-start gap-4">
-                            <div class="w-12 h-12 rounded-2xl bg-amber-100 flex flex-col items-center justify-center text-amber-800 font-black text-sm shrink-0 border border-amber-200">
-                                <span class="text-[10px] uppercase font-bold text-amber-600 leading-none">Room</span>
+                            <div class="w-12 h-12 rounded-2xl {{ $isCottage ? 'bg-teal-100 text-teal-800 border-teal-200' : 'bg-amber-100 text-amber-800 border-amber-200' }} flex flex-col items-center justify-center font-black text-sm shrink-0 border">
+                                <span class="text-[10px] uppercase font-bold {{ $isCottage ? 'text-teal-600' : 'text-amber-600' }} leading-none">{{ $isCottage ? 'Cottage' : 'Room' }}</span>
                                 <span class="text-base leading-tight">{{ $room->room_number }}</span>
                             </div>
                             <div>
@@ -272,7 +260,20 @@ new class extends Component
                             </div>
                         </div>
 
-                        <div class="flex items-center gap-2 shrink-0 self-end md:self-center">
+                        <div class="flex flex-wrap items-center gap-2 shrink-0 self-end md:self-center">
+                            @if($latestLog && in_array($latestLog->status, ['dirty', 'in_progress'], true))
+                                <select wire:change="assignStaff({{ $latestLog->id }}, $event.target.value)"
+                                        aria-label="Assign staff for {{ $room->name }}"
+                                        class="px-2.5 py-2 bg-white border border-stone-200 rounded-xl text-xs font-medium text-stone-700 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                    <option value="">-- Unassigned --</option>
+                                    @foreach($this->staffOptions as $staffOption)
+                                        <option value="{{ $staffOption->id }}" @selected((int) $latestLog->user_id === $staffOption->id)>
+                                            {{ $staffOption->name }}
+                                        </option>
+                                    @endforeach
+                                </select>
+                            @endif
+
                             @if($latestLog && $latestLog->status === 'dirty')
                                 <button type="button"
                                         wire:click="startCleaning({{ $latestLog->id }})"
@@ -281,7 +282,7 @@ new class extends Component
                                 </button>
                             @endif
 
-                            @if($latestLog && in_array($latestLog->status, ['dirty', 'in_progress']))
+                            @if($latestLog && in_array($latestLog->status, ['dirty', 'in_progress'], true))
                                 <button type="button"
                                         wire:click="openConfirmModal({{ $latestLog->id }})"
                                         class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition-colors shadow-sm flex items-center gap-1.5">
@@ -294,9 +295,6 @@ new class extends Component
                                         class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition-colors shadow-sm">
                                     ✅ Mark Clean & Available
                                 </button>
-                                <form method="POST" action="{{ route('housekeeper.rooms.confirm-clean', $room) }}" class="hidden">
-                                    @csrf
-                                </form>
                             @endif
                         </div>
                     </div>
@@ -334,16 +332,22 @@ new class extends Component
                     </thead>
                     <tbody class="divide-y divide-stone-50">
                         @foreach($this->pendingLogs as $log)
+                            @php($logUnitLabel = ($log->room?->type ?? 'room') === 'cottage' ? 'Cottage' : 'Room')
                             <tr class="hover:bg-stone-50/50 transition-colors {{ $log->user_id === auth()->id() ? 'bg-amber-50/20' : '' }}">
                                 <td class="px-4 py-3 font-bold font-mono text-stone-900">
-                                    Room {{ $log->room?->room_number ?? '—' }}
+                                    {{ $logUnitLabel }} {{ $log->room?->room_number ?? '—' }}
                                 </td>
                                 <td class="px-4 py-3 text-xs">
-                                    @if($log->user_id === auth()->id())
-                                        <span class="px-2 py-0.5 bg-emerald-100 text-emerald-800 font-bold rounded">You</span>
-                                    @else
-                                        <span class="text-stone-600 font-medium">{{ $log->staff_name ?? $log->assignedTo?->name ?? 'Unassigned' }}</span>
-                                    @endif
+                                    <select wire:change="assignStaff({{ $log->id }}, $event.target.value)"
+                                            aria-label="Assign staff for log {{ $log->id }}"
+                                            class="px-2 py-1 bg-white border border-stone-200 rounded-lg text-xs font-medium text-stone-700 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                        <option value="">-- Unassigned --</option>
+                                        @foreach($this->staffOptions as $staffOption)
+                                            <option value="{{ $staffOption->id }}" @selected((int) $log->user_id === $staffOption->id)>
+                                                {{ $staffOption->name }}{{ $staffOption->id === auth()->id() ? ' (You)' : '' }}
+                                            </option>
+                                        @endforeach
+                                    </select>
                                 </td>
                                 <td class="px-4 py-3">
                                     <span class="px-2.5 py-1 rounded-lg text-xs font-semibold {{ $log->status === 'in_progress' ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-800' }}">

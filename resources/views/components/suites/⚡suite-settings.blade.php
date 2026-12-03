@@ -68,6 +68,24 @@ new class extends Component
         foreach (ResortSetting::all() as $setting) {
             $this->form[$setting->key] = $setting->value;
         }
+
+        $scheduleDefaults = [
+            'room_overnight_check_in_time' => '14:00',
+            'room_overnight_check_out_time' => '12:00',
+            'room_day_pass_check_in_time' => '06:00',
+            'room_day_pass_check_out_time' => '18:00',
+            'cottage_overnight_check_in_time' => '14:00',
+            'cottage_overnight_check_out_time' => '12:00',
+            'cottage_day_pass_check_in_time' => '06:00',
+            'cottage_day_pass_check_out_time' => '18:00',
+            'turnaround_buffer_minutes' => '60',
+        ];
+
+        foreach ($scheduleDefaults as $key => $default) {
+            if (! array_key_exists($key, $this->form)) {
+                $this->form[$key] = $default;
+            }
+        }
     }
 
     public function getSettingsProperty()
@@ -141,12 +159,41 @@ new class extends Component
 
     public function save(): void
     {
+        $this->validate([
+            'form.room_overnight_check_in_time' => ['required', 'date_format:H:i'],
+            'form.room_overnight_check_out_time' => ['required', 'date_format:H:i'],
+            'form.room_day_pass_check_in_time' => ['required', 'date_format:H:i'],
+            'form.room_day_pass_check_out_time' => ['required', 'date_format:H:i', 'after:form.room_day_pass_check_in_time'],
+            'form.cottage_overnight_check_in_time' => ['required', 'date_format:H:i'],
+            'form.cottage_overnight_check_out_time' => ['required', 'date_format:H:i'],
+            'form.cottage_day_pass_check_in_time' => ['required', 'date_format:H:i'],
+            'form.cottage_day_pass_check_out_time' => ['required', 'date_format:H:i', 'after:form.cottage_day_pass_check_in_time'],
+            'form.turnaround_buffer_minutes' => ['required', 'integer', 'min:0', 'max:720'],
+        ], [
+            'form.room_day_pass_check_out_time.after' => 'Room Day Pass check-out time must be later than check-in time.',
+            'form.cottage_day_pass_check_out_time.after' => 'Cottage Day Pass check-out time must be later than check-in time.',
+        ]);
+
+        $scheduleKeys = [
+            'room_overnight_check_in_time',
+            'room_overnight_check_out_time',
+            'room_day_pass_check_in_time',
+            'room_day_pass_check_out_time',
+            'cottage_overnight_check_in_time',
+            'cottage_overnight_check_out_time',
+            'cottage_day_pass_check_in_time',
+            'cottage_day_pass_check_out_time',
+            'turnaround_buffer_minutes',
+        ];
+
+        $existingGroups = ResortSetting::query()->pluck('group', 'key');
+
         foreach ($this->form as $key => $value) {
-            ResortSetting::where('key', $key)->update(['value' => $value]);
+            $group = $existingGroups[$key] ?? (in_array($key, $scheduleKeys, true) ? 'schedules' : 'general');
+            ResortSetting::set((string) $key, $value, $group);
         }
 
-        $this->toast()->success('Success', ' Settings updated successfully!')->send();
-
+        $this->toast()->success('Success', 'Settings & schedules updated successfully!')->send();
     }
 
     public function updatedCategoryName(string $value): void
@@ -852,6 +899,122 @@ new class extends Component
 
             @if($tabNum === 1)
                 <form wire:submit.prevent="save" class="space-y-6">
+                    {{-- Separate Check-In & Check-Out Schedules --}}
+                    <div class="bg-white dark:bg-slate-900 rounded-2xl p-6 shadow-sm border border-slate-200 dark:border-slate-800 space-y-6">
+                        <div>
+                            <h3 class="font-bold text-slate-900 dark:text-white text-lg">Check-In & Check-Out Schedules</h3>
+                            <p class="text-xs text-slate-500 mt-0.5">Configure default check-in and check-out times separately for Rooms and Cottages across Overnight and Day Pass stays.</p>
+                        </div>
+
+                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                            {{-- Rooms Schedule Card --}}
+                            <div class="p-4 rounded-xl border border-emerald-200/80 bg-emerald-50/40 space-y-4">
+                                <div class="flex items-center gap-2 border-b border-emerald-200/60 pb-2.5">
+                                    <span class="text-base">🏠</span>
+                                    <div>
+                                        <h4 class="font-bold text-emerald-950 text-sm">Room Schedule Defaults</h4>
+                                        <p class="text-[11px] text-emerald-700">Applies to units with type "Room / Suite"</p>
+                                    </div>
+                                </div>
+
+                                <div class="space-y-3">
+                                    <p class="text-[11px] font-bold uppercase tracking-wider text-stone-600">🌙 Overnight Stay</p>
+                                    <div class="grid grid-cols-2 gap-3">
+                                        <div>
+                                            <label class="block text-xs font-medium text-slate-700 mb-1">Check-In Time</label>
+                                            <input type="time" wire:model="form.room_overnight_check_in_time"
+                                                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                            @error('form.room_overnight_check_in_time')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                                        </div>
+                                        <div>
+                                            <label class="block text-xs font-medium text-slate-700 mb-1">Check-Out Time (Next Day)</label>
+                                            <input type="time" wire:model="form.room_overnight_check_out_time"
+                                                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                            @error('form.room_overnight_check_out_time')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="space-y-3 pt-2 border-t border-emerald-200/60">
+                                    <p class="text-[11px] font-bold uppercase tracking-wider text-amber-700">☀️ Day Pass / Day Stay</p>
+                                    <div class="grid grid-cols-2 gap-3">
+                                        <div>
+                                            <label class="block text-xs font-medium text-slate-700 mb-1">Check-In Time</label>
+                                            <input type="time" wire:model="form.room_day_pass_check_in_time"
+                                                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                            @error('form.room_day_pass_check_in_time')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                                        </div>
+                                        <div>
+                                            <label class="block text-xs font-medium text-slate-700 mb-1">Check-Out Time (Same Day)</label>
+                                            <input type="time" wire:model="form.room_day_pass_check_out_time"
+                                                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                            @error('form.room_day_pass_check_out_time')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {{-- Cottages Schedule Card --}}
+                            <div class="p-4 rounded-xl border border-amber-200/80 bg-amber-50/40 space-y-4">
+                                <div class="flex items-center gap-2 border-b border-amber-200/60 pb-2.5">
+                                    <span class="text-base">🏡</span>
+                                    <div>
+                                        <h4 class="font-bold text-amber-950 text-sm">Cottage Schedule Defaults</h4>
+                                        <p class="text-[11px] text-amber-800">Applies to units with type "Cottage / Villa"</p>
+                                    </div>
+                                </div>
+
+                                <div class="space-y-3">
+                                    <p class="text-[11px] font-bold uppercase tracking-wider text-stone-600">🌙 Overnight Stay</p>
+                                    <div class="grid grid-cols-2 gap-3">
+                                        <div>
+                                            <label class="block text-xs font-medium text-slate-700 mb-1">Check-In Time</label>
+                                            <input type="time" wire:model="form.cottage_overnight_check_in_time"
+                                                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                            @error('form.cottage_overnight_check_in_time')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                                        </div>
+                                        <div>
+                                            <label class="block text-xs font-medium text-slate-700 mb-1">Check-Out Time (Next Day)</label>
+                                            <input type="time" wire:model="form.cottage_overnight_check_out_time"
+                                                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                            @error('form.cottage_overnight_check_out_time')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="space-y-3 pt-2 border-t border-amber-200/60">
+                                    <p class="text-[11px] font-bold uppercase tracking-wider text-amber-700">☀️ Day Pass / Day Stay</p>
+                                    <div class="grid grid-cols-2 gap-3">
+                                        <div>
+                                            <label class="block text-xs font-medium text-slate-700 mb-1">Check-In Time</label>
+                                            <input type="time" wire:model="form.cottage_day_pass_check_in_time"
+                                                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                            @error('form.cottage_day_pass_check_in_time')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                                        </div>
+                                        <div>
+                                            <label class="block text-xs font-medium text-slate-700 mb-1">Check-Out Time (Same Day)</label>
+                                            <input type="time" wire:model="form.cottage_day_pass_check_out_time"
+                                                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                            @error('form.cottage_day_pass_check_out_time')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                            <div>
+                                <label class="block text-sm font-medium text-slate-700">Turnaround / Housekeeping Buffer (Minutes)</label>
+                                <p class="text-xs text-slate-500">Minimum gap required between check-out and a same-day check-in (e.g. Day Pass followed by Overnight).</p>
+                            </div>
+                            <div class="w-36 shrink-0">
+                                <input type="number" min="0" max="720" step="15" wire:model="form.turnaround_buffer_minutes"
+                                       class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold text-center focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                @error('form.turnaround_buffer_minutes')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                            </div>
+                        </div>
+                    </div>
+
                     @forelse($this->settings as $group => $groupSettings)
                         <div class="bg-white dark:bg-slate-900 rounded-2xl p-6 shadow-sm border border-slate-200 dark:border-slate-800">
                             <h3 class="font-bold text-slate-900 dark:text-white text-lg mb-5 capitalize">{{ str_replace('_', ' ', $group) }}</h3>
@@ -875,18 +1038,13 @@ new class extends Component
                             </div>
                         </div>
                     @empty
-                        <div class="bg-white dark:bg-slate-900 rounded-2xl p-12 text-center shadow-sm border border-slate-200 dark:border-slate-800">
-                            <p class="text-slate-500 dark:text-slate-400">No settings found for this section.</p>
-                        </div>
                     @endforelse
 
-                    @if($this->settings->isNotEmpty())
-                        <div class="flex items-center justify-end">
-                            <button type="submit" class="px-6 py-2.5 bg-green-600 hover:bg-green-700 text-white font-medium rounded-xl text-sm transition-colors shadow-sm">
-                                Save Settings
-                            </button>
-                        </div>
-                    @endif
+                    <div class="flex items-center justify-end">
+                        <button type="submit" class="px-6 py-2.5 bg-green-600 hover:bg-green-700 text-white font-medium rounded-xl text-sm transition-colors shadow-sm cursor-pointer">
+                            Save Settings
+                        </button>
+                    </div>
                 </form>
             @elseif($tabNum === 2)
                 <div class="flex justify-end">

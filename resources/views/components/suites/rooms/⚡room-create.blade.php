@@ -31,6 +31,10 @@ new class () extends Component {
     public string $status = 'available';
     public string $booking_type = 'both';
     public string $type = 'room';
+    public ?string $overnight_check_in_time = null;
+    public ?string $overnight_check_out_time = null;
+    public ?string $day_pass_check_in_time = null;
+    public ?string $day_pass_check_out_time = null;
     public bool $is_active = true;
     public array $amenities = [];
     public array $assignedAddons = [];
@@ -102,6 +106,10 @@ new class () extends Component {
             'status' => ['required', Rule::in(['available', 'occupied', 'maintenance', 'housekeeping', 'blocked', 'out_of_service'])],
             'booking_type' => ['required', Rule::in(['overnight', 'day_pass', 'both'])],
             'type' => ['required', Rule::in(['room', 'cottage'])],
+            'overnight_check_in_time' => ['nullable', 'date_format:H:i'],
+            'overnight_check_out_time' => ['nullable', 'date_format:H:i'],
+            'day_pass_check_in_time' => ['nullable', 'date_format:H:i'],
+            'day_pass_check_out_time' => ['nullable', 'date_format:H:i'],
             'is_active' => ['boolean'],
             'amenities' => ['array'],
             'amenities.*' => ['integer', 'distinct', 'exists:room_amenities,id'],
@@ -112,7 +120,22 @@ new class () extends Component {
 
     public function createRoom(): void
     {
+        $this->overnight_check_in_time = filled($this->overnight_check_in_time) ? Room::normalizeTimeString($this->overnight_check_in_time) : null;
+        $this->overnight_check_out_time = filled($this->overnight_check_out_time) ? Room::normalizeTimeString($this->overnight_check_out_time) : null;
+        $this->day_pass_check_in_time = filled($this->day_pass_check_in_time) ? Room::normalizeTimeString($this->day_pass_check_in_time) : null;
+        $this->day_pass_check_out_time = filled($this->day_pass_check_out_time) ? Room::normalizeTimeString($this->day_pass_check_out_time) : null;
+
         $validated = $this->validate();
+
+        $unitType = $validated['type'] === 'cottage' ? 'cottage' : 'room';
+        $effDayIn = $validated['day_pass_check_in_time'] ?? \App\Models\Suite\ResortSetting::get("{$unitType}_day_pass_check_in_time", '06:00');
+        $effDayOut = $validated['day_pass_check_out_time'] ?? \App\Models\Suite\ResortSetting::get("{$unitType}_day_pass_check_out_time", '18:00');
+        if ($effDayOut <= $effDayIn) {
+            $this->addError('day_pass_check_out_time', 'Day Pass check-out time must be later than Day Pass check-in time.');
+
+            return;
+        }
+
         $roomAttributes = [
             'category_id' => $validated['category_id'],
             'room_number' => $validated['room_number'],
@@ -131,6 +154,10 @@ new class () extends Component {
             'status' => $validated['status'],
             'booking_type' => $validated['booking_type'],
             'type' => $validated['type'],
+            'overnight_check_in_time' => $validated['overnight_check_in_time'] ?? null,
+            'overnight_check_out_time' => $validated['overnight_check_out_time'] ?? null,
+            'day_pass_check_in_time' => $validated['day_pass_check_in_time'] ?? null,
+            'day_pass_check_out_time' => $validated['day_pass_check_out_time'] ?? null,
             'is_active' => $validated['is_active'] ?? false,
         ];
         $amenityIds = $validated['amenities'] ?? [];
@@ -228,7 +255,7 @@ new class () extends Component {
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-stone-700 mb-1.5">Accommodation Type *</label>
-                        <select wire:model="type" required class="w-full px-3 py-2.5 border border-stone-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                        <select wire:model.live="type" required class="w-full px-3 py-2.5 border border-stone-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
                             <option value="room">Room / Suite</option>
                             <option value="cottage">Cottage / Villa</option>
                         </select>
@@ -286,6 +313,56 @@ new class () extends Component {
                                 @error('pet_fee')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
                             </div>
                         @endif
+                    </div>
+                </div>
+            </div>
+
+            @php
+                $unitKind = $type === 'cottage' ? 'cottage' : 'room';
+                $defOnIn = \App\Models\Suite\ResortSetting::get("{$unitKind}_overnight_check_in_time", '14:00');
+                $defOnOut = \App\Models\Suite\ResortSetting::get("{$unitKind}_overnight_check_out_time", '12:00');
+                $defDayIn = \App\Models\Suite\ResortSetting::get("{$unitKind}_day_pass_check_in_time", '06:00');
+                $defDayOut = \App\Models\Suite\ResortSetting::get("{$unitKind}_day_pass_check_out_time", '18:00');
+            @endphp
+            <div class="bg-white rounded-2xl p-6 shadow-sm border border-stone-100 space-y-4">
+                <div>
+                    <h3 class="font-bold text-stone-900">Check-In & Check-Out Schedule Override (Optional)</h3>
+                    <p class="text-xs text-stone-500 mt-0.5">Leave blank to inherit the global {{ ucfirst($unitKind) }} schedule defaults from Suite Settings.</p>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div class="p-4 rounded-xl border border-stone-200 bg-stone-50/50 space-y-3">
+                        <p class="text-xs font-bold text-stone-700 uppercase tracking-wider">🌙 Overnight Stay</p>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-xs font-medium text-stone-600 mb-1">Check-In (Default: {{ \App\Models\Suite\Room::formatTimeLabel($defOnIn) }})</label>
+                                <input type="time" wire:model="overnight_check_in_time"
+                                       class="w-full px-3 py-2 border border-stone-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                @error('overnight_check_in_time')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                            </div>
+                            <div>
+                                <label class="block text-xs font-medium text-stone-600 mb-1">Check-Out (Default: {{ \App\Models\Suite\Room::formatTimeLabel($defOnOut) }})</label>
+                                <input type="time" wire:model="overnight_check_out_time"
+                                       class="w-full px-3 py-2 border border-stone-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                @error('overnight_check_out_time')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                            </div>
+                        </div>
+                    </div>
+                    <div class="p-4 rounded-xl border border-amber-200/80 bg-amber-50/40 space-y-3">
+                        <p class="text-xs font-bold text-amber-800 uppercase tracking-wider">☀️ Day Pass / Day Stay</p>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-xs font-medium text-stone-600 mb-1">Check-In (Default: {{ \App\Models\Suite\Room::formatTimeLabel($defDayIn) }})</label>
+                                <input type="time" wire:model="day_pass_check_in_time"
+                                       class="w-full px-3 py-2 border border-stone-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                @error('day_pass_check_in_time')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                            </div>
+                            <div>
+                                <label class="block text-xs font-medium text-stone-600 mb-1">Check-Out (Default: {{ \App\Models\Suite\Room::formatTimeLabel($defDayOut) }})</label>
+                                <input type="time" wire:model="day_pass_check_out_time"
+                                       class="w-full px-3 py-2 border border-stone-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                @error('day_pass_check_out_time')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>

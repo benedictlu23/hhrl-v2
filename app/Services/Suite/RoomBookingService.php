@@ -100,17 +100,26 @@ class RoomBookingService
             if ($housekeeperId !== null && $housekeeperId !== '') {
                 $housekeeper = User::query()
                     ->whereKey($housekeeperId)
-                    ->where('role', 'housekeeper')
+                    ->whereIn('role', ['housekeeper', 'desk_staff', 'manager', 'admin'])
                     ->first();
 
                 if (! $housekeeper) {
                     throw ValidationException::withMessages([
-                        'housekeeperId' => 'Select a housekeeper from the staff list.',
+                        'housekeeperId' => 'Select a housekeeper or staff member from the list.',
                     ]);
                 }
             }
 
             $notes = trim((string) ($data['housekeeping_notes'] ?? ''));
+
+            // Supersede any stale unclosed dirty/in_progress logs for this room so duplicates do not accumulate
+            HousekeepingLog::query()
+                ->where('room_id', $room->id)
+                ->whereIn('status', ['dirty', 'in_progress'])
+                ->update([
+                    'status' => 'clean',
+                    'completed_at' => now(),
+                ]);
 
             HousekeepingLog::query()->create([
                 'room_id' => $room->id,
@@ -271,21 +280,82 @@ class RoomBookingService
 
             $log = $room->housekeepingLogs()->lockForUpdate()->first();
 
-            if (! $log || $log->status !== 'dirty') {
+            if (! $log || ! in_array($log->status, ['dirty', 'in_progress'], true)) {
                 throw ValidationException::withMessages([
                     'housekeeping' => 'There is no pending housekeeping task to complete for this room.',
                 ]);
             }
 
+            $now = now();
+            $clearedBy = $staff?->name;
+            $updatedNotes = $log->notes;
+            if ($clearedBy && $log->user_id && $log->user_id !== $staff->id) {
+                $updatedNotes = trim(($updatedNotes ? $updatedNotes.' | ' : '')."Confirmed clean by {$clearedBy} at ".$now->format('M d, Y h:i A'));
+            }
+
             $log->update([
                 'status' => 'clean',
-                'user_id' => $staff?->id ?? $log->user_id,
-                'staff_name' => $staff?->name ?? $log->staff_name,
-                'completed_at' => now(),
+                'user_id' => $log->user_id ?: $staff?->id,
+                'staff_name' => $log->user_id ? $log->staff_name : ($staff?->name ?? $log->staff_name),
+                'notes' => $updatedNotes,
+                'completed_at' => $now,
             ]);
+
+            HousekeepingLog::query()
+                ->where('room_id', $room->id)
+                ->where('id', '!=', $log->id)
+                ->whereIn('status', ['dirty', 'in_progress'])
+                ->update([
+                    'status' => 'clean',
+                    'completed_at' => $now,
+                ]);
+
             $room->update(['status' => 'available']);
 
             return $log->fresh();
+        });
+    }
+
+    public function reassignHousekeeper(RoomBooking $booking, ?int $staffId): HousekeepingLog
+    {
+        return DB::transaction(function () use ($booking, $staffId): HousekeepingLog {
+            $lockedBooking = RoomBooking::query()->lockForUpdate()->findOrFail($booking->id);
+
+            if ($lockedBooking->status !== 'checked_out') {
+                throw ValidationException::withMessages([
+                    'housekeeperId' => 'Housekeeper can only be reassigned after checkout.',
+                ]);
+            }
+
+            $room = Room::query()->lockForUpdate()->findOrFail($lockedBooking->room_id);
+            $log = $room->housekeepingLogs()->whereIn('status', ['dirty', 'in_progress'])->lockForUpdate()->first();
+
+            if (! $log) {
+                throw ValidationException::withMessages([
+                    'housekeeperId' => 'There is no active housekeeping task to assign for this unit.',
+                ]);
+            }
+
+            $staff = null;
+            if ($staffId) {
+                $staff = User::query()
+                    ->whereKey($staffId)
+                    ->whereIn('role', ['housekeeper', 'desk_staff', 'manager', 'admin'])
+                    ->first();
+
+                if (! $staff) {
+                    throw ValidationException::withMessages([
+                        'housekeeperId' => 'Select a valid housekeeper or staff member.',
+                    ]);
+                }
+            }
+
+            $log->update([
+                'user_id' => $staff?->id,
+                'staff_name' => $staff?->name ?? 'Unassigned',
+            ]);
+
+            return $log->fresh(['assignedTo']);
         });
     }
 

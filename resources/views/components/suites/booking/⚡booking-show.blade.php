@@ -40,6 +40,8 @@ new class () extends Component {
 
     public string $housekeeperId = '';
 
+    public string $reassignHousekeeperId = '';
+
     public string $housekeepingNotes = '';
 
     public function mount(int $id): void
@@ -52,7 +54,7 @@ new class () extends Component {
             ->orderBy('name')
             ->get();
         $this->housekeepers = User::query()
-            ->where('role', 'housekeeper')
+            ->whereIn('role', ['housekeeper', 'desk_staff', 'manager', 'admin'])
             ->orderBy('name')
             ->get();
         $this->paymentAmount = number_format($this->booking->balance_due, 2, '.', '');
@@ -220,6 +222,27 @@ new class () extends Component {
         )->send();
     }
 
+    public function reassignHousekeeperAction(RoomBookingService $service): void
+    {
+        $this->validate([
+            'reassignHousekeeperId' => [
+                'nullable',
+                Rule::exists('users', 'id')->whereIn('role', ['housekeeper', 'desk_staff', 'manager', 'admin']),
+            ],
+        ], [
+            'reassignHousekeeperId.exists' => 'Choose a valid staff member or leave the task unassigned.',
+        ]);
+
+        $log = $service->reassignHousekeeper(
+            $this->currentBooking(),
+            filled($this->reassignHousekeeperId) ? (int) $this->reassignHousekeeperId : null,
+        );
+
+        $this->refreshBooking();
+        $assignee = $log->staff_name ?: 'Unassigned';
+        $this->toast()->success('Housekeeper updated', "Task assigned to {$assignee}.")->send();
+    }
+
     public function cancelBookingAction(): void
     {
         $this->dialog()
@@ -248,7 +271,7 @@ new class () extends Component {
             ],
             'housekeeperId' => [
                 'nullable',
-                Rule::exists('users', 'id')->where('role', 'housekeeper'),
+                Rule::exists('users', 'id')->whereIn('role', ['housekeeper', 'desk_staff', 'manager', 'admin']),
             ],
             'housekeepingNotes' => ['nullable', 'string', 'max:1000'],
         ], [
@@ -322,6 +345,8 @@ new class () extends Component {
                 'discount',
             ])
             ->findOrFail($this->bookingId);
+
+        $this->reassignHousekeeperId = (string) ($this->booking->room?->housekeepingLogs->first()?->user_id ?? '');
     }
 
 };
@@ -398,9 +423,9 @@ new class () extends Component {
                     <div>
                         <p class="text-xs font-semibold text-stone-400 uppercase tracking-wide mb-3">Stay Details</p>
                         <div class="space-y-2 text-sm">
-                            <div><span class="text-stone-500">Check-In:</span> <span class="font-semibold">{{ $booking->check_in->format('D, M d Y') }}</span></div>
-                            <div><span class="text-stone-500">Check-Out:</span> <span class="font-semibold">{{ $booking->check_out->format('D, M d Y') }}</span></div>
-                            <div><span class="text-stone-500">Nights:</span> <span class="font-semibold">{{ $booking->nights }}</span></div>
+                            <div><span class="text-stone-500">Check-In:</span> <span class="font-semibold">{{ $booking->check_in->format('D, M d Y · g:i A') }}</span></div>
+                            <div><span class="text-stone-500">Check-Out:</span> <span class="font-semibold">{{ $booking->check_out->format('D, M d Y · g:i A') }}</span></div>
+                            <div><span class="text-stone-500">Duration:</span> <span class="font-semibold">{{ $booking->booking_type === 'day_pass' ? 'Same-Day Stay' : $booking->nights . ' ' . Str::plural('night', $booking->nights) }}</span></div>
                             <div><span class="text-stone-500">Type:</span> <span class="font-semibold capitalize">{{ str_replace('_', ' ', $booking->booking_type) }}</span></div>
                             <div><span class="text-stone-500">Guests:</span> <span class="font-semibold">{{ $booking->adults }} {{ Str::plural('Adult', $booking->adults) }}@if($booking->children > 0), {{ $booking->children }} {{ Str::plural('Child', $booking->children) }}@endif @if($booking->pets > 0), 🐾 {{ $booking->pets }} {{ Str::plural('Pet', $booking->pets) }}@endif</span></div>
                         </div>
@@ -666,7 +691,7 @@ new class () extends Component {
                                     <select wire:model="housekeeperId" class="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500">
                                         <option value="">-- Unassigned (Any Available Housekeeper) --</option>
                                         @foreach($housekeepers as $housekeeper)
-                                            <option value="{{ $housekeeper->id }}">{{ $housekeeper->name }} ({{ $housekeeper->email }})</option>
+                                            <option value="{{ $housekeeper->id }}">{{ $housekeeper->name }} ({{ ucwords(str_replace('_', ' ', $housekeeper->role)) }})</option>
                                         @endforeach
                                     </select>
                                     @error('housekeeperId') <p class="mt-1 text-xs text-red-600">{{ $message }}</p> @enderror
@@ -694,24 +719,48 @@ new class () extends Component {
                         @php($housekeepingTask = $booking->room->housekeepingLogs->first())
                         @if($housekeepingTask)
                             <div class="p-4 bg-sky-50 rounded-2xl border border-sky-200 space-y-3">
-                                <div>
-                                    <h4 class="font-bold text-sky-950 text-sm">Room Housekeeping</h4>
-                                    <p class="mt-1 text-xs text-sky-800">
-                                        Status: <strong class="uppercase">{{ str_replace('_', ' ', $housekeepingTask->status) }}</strong>
-                                        @if($housekeepingTask->staff_name)
-                                            · Assigned to {{ $housekeepingTask->staff_name }}
-                                        @endif
-                                    </p>
-                                    @if($housekeepingTask->notes)
-                                        <p class="mt-2 text-xs text-sky-800">{{ $housekeepingTask->notes }}</p>
-                                    @endif
+                                <div class="flex items-start justify-between gap-2">
+                                    <div>
+                                        <h4 class="font-bold text-sky-950 text-sm">Room Housekeeping</h4>
+                                        <p class="mt-1 text-xs text-sky-800">
+                                            Status:
+                                            <span class="inline-block px-2 py-0.5 rounded font-bold uppercase {{ $housekeepingTask->status === 'in_progress' ? 'bg-amber-100 text-amber-800' : ($housekeepingTask->status === 'dirty' ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800') }}">
+                                                {{ str_replace('_', ' ', $housekeepingTask->status) }}
+                                            </span>
+                                            @if($housekeepingTask->staff_name)
+                                                · Assigned to <strong>{{ $housekeepingTask->staff_name }}</strong>
+                                            @else
+                                                · <span class="italic">Unassigned</span>
+                                            @endif
+                                        </p>
+                                    </div>
                                 </div>
-                                @if($housekeepingTask->status === 'dirty')
+                                @if($housekeepingTask->notes)
+                                    <p class="text-xs text-sky-800">{{ $housekeepingTask->notes }}</p>
+                                @endif
+                                @if(in_array($housekeepingTask->status, ['dirty', 'in_progress'], true))
+                                    <div class="pt-1 space-y-2">
+                                        <label class="block text-[11px] font-bold text-sky-900 uppercase tracking-wide">
+                                            Assign / Reassign Staff
+                                        </label>
+                                        <div class="flex items-center gap-2">
+                                            <select wire:model="reassignHousekeeperId" class="flex-1 min-w-0 px-3 py-2 bg-white border border-sky-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-sky-500">
+                                                <option value="">-- Unassigned --</option>
+                                                @foreach($housekeepers as $housekeeper)
+                                                    <option value="{{ $housekeeper->id }}">{{ $housekeeper->name }} ({{ ucwords(str_replace('_', ' ', $housekeeper->role)) }})</option>
+                                                @endforeach
+                                            </select>
+                                            <button type="button" wire:click="reassignHousekeeperAction" wire:loading.attr="disabled" class="px-3 py-2 bg-white hover:bg-sky-100 text-sky-900 border border-sky-300 font-semibold rounded-xl text-xs transition-colors shrink-0 disabled:opacity-50">
+                                                Update
+                                            </button>
+                                        </div>
+                                        @error('reassignHousekeeperId') <p class="text-xs text-red-600">{{ $message }}</p> @enderror
+                                    </div>
                                     <button wire:click="completeHousekeepingAction" wire:loading.attr="disabled" class="w-full py-2.5 bg-sky-700 hover:bg-sky-800 text-white font-semibold rounded-xl text-sm transition-colors disabled:opacity-50">
                                         <span wire:loading.remove wire:target="completeHousekeepingAction">✓ Confirm Cleaning Complete</span>
                                         <span wire:loading wire:target="completeHousekeepingAction">Saving...</span>
                                     </button>
-                                @else
+                                @elseif(in_array($housekeepingTask->status, ['clean', 'inspected'], true))
                                     <p class="text-xs font-semibold text-emerald-700">
                                         Room marked clean {{ $housekeepingTask->completed_at?->diffForHumans() }}.
                                     </p>

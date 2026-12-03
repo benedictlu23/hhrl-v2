@@ -3,11 +3,13 @@
 declare(strict_types=1);
 
 use App\Events\NewBookingReceived;
+use App\Models\Suite\HousekeepingLog;
 use App\Models\Suite\Room;
 use App\Models\Suite\RoomAddonService;
 use App\Models\Suite\RoomBooking;
 use App\Models\Suite\RoomCategory;
 use App\Models\User;
+use App\Services\Suite\HousekeepingService;
 use App\Services\Suite\RoomBookingService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -353,4 +355,135 @@ it('rejects settlement above the current balance without changing payment state'
 
     expect($booking->fresh()->amount_paid)->toBe('50.00')
         ->and($booking->fresh()->payment_status)->toBe('partial');
+});
+
+it('assigns non-housekeeper staff at checkout, allows reassigning, and completes in_progress logs cleanly', function () {
+    $deskStaff = User::query()->create([
+        'name' => 'Desk Staff One',
+        'email' => 'desk-hk@example.test',
+        'password' => 'secret',
+        'role' => 'desk_staff',
+    ]);
+    $admin = User::query()->create([
+        'name' => 'Admin Cleaner',
+        'email' => 'admin-hk@example.test',
+        'password' => 'secret',
+        'role' => 'admin',
+    ]);
+    $category = RoomCategory::query()->create(['name' => 'Standard', 'slug' => 'standard-hk']);
+    $room = Room::query()->create([
+        'category_id' => $category->id,
+        'room_number' => 'S-05',
+        'name' => 'Suite 5',
+        'status' => 'occupied',
+    ]);
+    HousekeepingLog::query()->create([
+        'room_id' => $room->id,
+        'status' => 'dirty',
+        'notes' => 'Stale open log',
+        'cleaning_timestamp' => now()->subDay(),
+    ]);
+    $booking = RoomBooking::query()->create([
+        'room_id' => $room->id,
+        'guest_name' => 'Guest',
+        'check_in' => now()->subDay(),
+        'check_out' => now(),
+        'base_price' => 100,
+        'total_price' => 100,
+        'amount_paid' => 100,
+        'status' => 'checked_in',
+        'payment_status' => 'paid',
+    ]);
+
+    $bookingService = app(RoomBookingService::class);
+    $checkedOut = $bookingService->checkout($booking, [
+        'housekeeper_id' => $deskStaff->id,
+    ]);
+
+    $logs = HousekeepingLog::query()->where('room_id', $room->id)->get();
+    $latestLog = $room->fresh()->housekeepingLogs()->firstOrFail();
+
+    expect($logs->whereIn('status', ['dirty', 'in_progress']))->toHaveCount(1)
+        ->and($latestLog->user_id)->toBe($deskStaff->id)
+        ->and($latestLog->staff_name)->toBe('Desk Staff One');
+
+    $reassigned = $bookingService->reassignHousekeeper($checkedOut, $admin->id);
+    expect($reassigned->user_id)->toBe($admin->id)
+        ->and($reassigned->staff_name)->toBe('Admin Cleaner');
+
+    app(HousekeepingService::class)->startCleaning([
+        'id' => $reassigned->id,
+        'user_id' => $admin->id,
+        'user_name' => $admin->name,
+    ]);
+
+    expect($reassigned->fresh()->status)->toBe('in_progress');
+
+    $this->actingAs($admin);
+    Livewire::test('suites.booking.booking-show', ['id' => $checkedOut->id])
+        ->assertSee('in progress')
+        ->assertSee('Confirm Cleaning Complete')
+        ->assertDontSee('Room marked clean');
+
+    $completed = $bookingService->completeHousekeeping($checkedOut, $deskStaff);
+    expect($completed->status)->toBe('clean')
+        ->and($completed->user_id)->toBe($admin->id)
+        ->and($completed->staff_name)->toBe('Admin Cleaner')
+        ->and($completed->notes)->toContain('Confirmed clean by Desk Staff One')
+        ->and($room->fresh()->status)->toBe('available');
+});
+
+it('handles housekeeping dashboard startCleaning, modal preview, staff assignment, and clean confirmation safely', function () {
+    $staff = User::query()->create([
+        'name' => 'Housekeeping Staff',
+        'email' => 'hk-dash@example.test',
+        'password' => 'secret',
+        'role' => 'admin',
+    ]);
+    $assignee = User::query()->create([
+        'name' => 'Assigned Cleaner',
+        'email' => 'assigned-dash@example.test',
+        'password' => 'secret',
+        'role' => 'desk_staff',
+    ]);
+    $category = RoomCategory::query()->create(['name' => 'Deluxe', 'slug' => 'deluxe-hk']);
+    $room = Room::query()->create([
+        'category_id' => $category->id,
+        'room_number' => 'D-09',
+        'name' => 'Deluxe Nine',
+        'status' => 'housekeeping',
+    ]);
+    $staleLog = HousekeepingLog::query()->create([
+        'room_id' => $room->id,
+        'status' => 'in_progress',
+        'notes' => 'Older open log',
+        'cleaning_timestamp' => now()->subHour(),
+    ]);
+    $latestLog = HousekeepingLog::query()->create([
+        'room_id' => $room->id,
+        'status' => 'dirty',
+        'notes' => 'Newest checkout log',
+        'cleaning_timestamp' => now(),
+    ]);
+
+    $this->actingAs($staff);
+
+    Livewire::test('suites.housekeeping.housekeeping-dashboard')
+        ->call('openConfirmModal', $latestLog->id)
+        ->assertSet('activeLogIdForNote', $latestLog->id);
+
+    // Opening the confirmation modal must NOT prematurely transition status to in_progress
+    expect($latestLog->fresh()->status)->toBe('dirty');
+
+    Livewire::test('suites.housekeeping.housekeeping-dashboard')
+        ->call('assignStaff', $latestLog->id, (string) $assignee->id)
+        ->call('startCleaning', $latestLog->id)
+        ->call('openConfirmModal', $latestLog->id)
+        ->set('housekeeperNote', 'Sanitized and mopped.')
+        ->call('confirmClean', $latestLog->id);
+
+    expect($latestLog->fresh()->status)->toBe('clean')
+        ->and($latestLog->fresh()->user_id)->toBe($assignee->id)
+        ->and($staleLog->fresh()->status)->toBe('clean')
+        ->and($room->fresh()->status)->toBe('available');
 });

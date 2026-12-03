@@ -27,6 +27,10 @@ use Illuminate\Support\Carbon;
     'status',
     'booking_type',
     'type',
+    'overnight_check_in_time',
+    'overnight_check_out_time',
+    'day_pass_check_in_time',
+    'day_pass_check_out_time',
     'is_active',
 ])]
 class Room extends Model
@@ -85,10 +89,97 @@ class Room extends Model
 
     public function housekeepingLogs(): HasMany
     {
-        return $this->hasMany(HousekeepingLog::class)->latest();
+        return $this->hasMany(HousekeepingLog::class)->latest('created_at')->latest('id');
     }
 
-    public function isAvailableFor(\DateTimeInterface $checkIn, \DateTimeInterface $checkOut): bool
+    public static function normalizeTimeString(?string $time): ?string
+    {
+        if (! $time) {
+            return null;
+        }
+
+        $trimmed = trim($time);
+        if (preg_match('/^\d{2}:\d{2}/', $trimmed, $matches)) {
+            return $matches[0];
+        }
+
+        try {
+            return Carbon::parse($trimmed)->format('H:i');
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    public static function formatTimeLabel(?string $time): string
+    {
+        $normalized = static::normalizeTimeString($time) ?? '00:00';
+
+        try {
+            return Carbon::createFromFormat('H:i', $normalized)->format('g:i A');
+        } catch (\Throwable) {
+            return $normalized;
+        }
+    }
+
+    /**
+     * Resolve the effective check-in and check-out times (HH:MM) for this unit and booking type.
+     *
+     * @return array{check_in: string, check_out: string}
+     */
+    public function scheduleFor(string $bookingType = 'overnight'): array
+    {
+        $unitType = ($this->type ?? 'room') === 'cottage' ? 'cottage' : 'room';
+
+        if ($bookingType === 'day_pass') {
+            $in = static::normalizeTimeString($this->day_pass_check_in_time)
+                ?? static::normalizeTimeString((string) ResortSetting::get("{$unitType}_day_pass_check_in_time", '06:00'))
+                ?? '06:00';
+            $out = static::normalizeTimeString($this->day_pass_check_out_time)
+                ?? static::normalizeTimeString((string) ResortSetting::get("{$unitType}_day_pass_check_out_time", '18:00'))
+                ?? '18:00';
+
+            return ['check_in' => $in, 'check_out' => $out];
+        }
+
+        $in = static::normalizeTimeString($this->overnight_check_in_time)
+            ?? static::normalizeTimeString((string) ResortSetting::get("{$unitType}_overnight_check_in_time", '14:00'))
+            ?? '14:00';
+        $out = static::normalizeTimeString($this->overnight_check_out_time)
+            ?? static::normalizeTimeString((string) ResortSetting::get("{$unitType}_overnight_check_out_time", '12:00'))
+            ?? '12:00';
+
+        return ['check_in' => $in, 'check_out' => $out];
+    }
+
+    /**
+     * Combine calendar date inputs with the resolved schedule times for this room/cottage.
+     *
+     * @return array{0: Carbon, 1: Carbon}
+     */
+    public function resolveStayWindow(\DateTimeInterface|string $checkInDate, \DateTimeInterface|string $checkOutDate, string $bookingType = 'overnight'): array
+    {
+        $schedule = $this->scheduleFor($bookingType);
+        $in = Carbon::parse($checkInDate)->startOfDay()->setTimeFromTimeString($schedule['check_in']);
+
+        if ($bookingType === 'day_pass') {
+            $out = Carbon::parse($checkInDate)->startOfDay()->setTimeFromTimeString($schedule['check_out']);
+            if ($out->lte($in)) {
+                $out = $in->copy()->endOfDay();
+            }
+
+            return [$in, $out];
+        }
+
+        $outDate = Carbon::parse($checkOutDate)->startOfDay();
+        if ($outDate->lte($in->copy()->startOfDay())) {
+            $outDate = $in->copy()->startOfDay()->addDay();
+        }
+        $out = $outDate->setTimeFromTimeString($schedule['check_out']);
+
+        return [$in, $out];
+    }
+
+    public function isAvailableFor(\DateTimeInterface $checkIn, \DateTimeInterface $checkOut, ?string $bookingType = null): bool
     {
         if (! $this->is_active || in_array($this->status, ['maintenance', 'out_of_service', 'blocked'])) {
             return false;
@@ -96,66 +187,59 @@ class Room extends Model
 
         $cIn = Carbon::parse($checkIn);
         $cOut = Carbon::parse($checkOut);
+        $isSameDayInput = $cOut->lte($cIn) || $cIn->toDateString() === $cOut->toDateString();
+        $effectiveType = $bookingType ?? ($isSameDayInput ? 'day_pass' : 'overnight');
 
-        $isSameDay = $cOut->lte($cIn) || $cIn->toDateString() === $cOut->toDateString();
-
-        if ($isSameDay) {
-            $effectiveIn = $cIn->copy()->startOfDay();
-            $effectiveOut = $cIn->copy()->endOfDay();
+        if ($cIn->format('H:i:s') === '00:00:00' && $cOut->format('H:i:s') === '00:00:00') {
+            [$reqIn, $reqOut] = $this->resolveStayWindow($cIn, $cOut, $effectiveType);
         } else {
-            $effectiveIn = $cIn;
-            $effectiveOut = $cOut;
+            $reqIn = $cIn->copy();
+            $reqOut = $cOut->copy();
+            if ($isSameDayInput && $reqOut->lte($reqIn)) {
+                $reqOut = $reqIn->copy()->endOfDay();
+            }
         }
 
-        if ($cIn->isToday() && in_array($this->status, ['occupied', 'housekeeping'])) {
+        if ($reqIn->isToday() && in_array($this->status, ['occupied', 'housekeeping'])) {
             return false;
         }
 
         // Check resort blackout dates
-        if ($this->hasBlackoutOverlap($effectiveIn, $effectiveOut)) {
+        if ($this->hasBlackoutOverlap($reqIn, $reqOut)) {
             return false;
         }
 
-        return ! $this->bookings()
-            ->whereIn('status', ['pending', 'confirmed', 'checked_in'])
-            ->where(function ($query) use ($effectiveIn, $effectiveOut, $isSameDay, $cIn) {
-                if ($isSameDay) {
-                    $dayStr = $cIn->toDateString();
-                    // When checking same-day / Day Pass for $dayStr:
-                    // Any active booking occupying this room on this date makes it unavailable:
-                    // 1) An existing Day Pass on this calendar day (check_in date <= $dayStr and check_out date >= $dayStr)
-                    // 2) An existing overnight booking covering this calendar day
-                    $query->where(function ($sub) use ($dayStr) {
-                        $sub->whereDate('check_in', '<=', $dayStr)
-                            ->whereDate('check_out', '>=', $dayStr);
-                    });
-                } else {
-                    $startDay = $effectiveIn->toDateString();
-                    $endDay = $effectiveOut->toDateString();
+        $bufferMinutes = max(0, (int) ResortSetting::get('turnaround_buffer_minutes', 60));
+        $reqOutBuffered = $reqOut->copy()->addMinutes($bufferMinutes);
 
-                    // When checking overnight stay from $startDay to $endDay:
-                    // 1) Another overnight booking overlaps nights:
-                    //    check_in date < endDay AND check_out date > startDay
-                    // 2) Any Day Pass booking touches any day of the stay:
-                    //    check_in date >= startDay AND check_in date <= endDay
-                    $query->where(function ($sub) use ($startDay, $endDay) {
-                        $sub->where(function ($overnightSub) {
-                            $overnightSub->where('booking_type', '!=', 'day_pass')
-                                ->whereColumn('check_in', '!=', 'check_out');
-                        })
-                            ->whereDate('check_in', '<', $endDay)
-                            ->whereDate('check_out', '>', $startDay);
-                    })->orWhere(function ($sub) use ($startDay, $endDay) {
-                        $sub->where(function ($dayPassSub) {
-                            $dayPassSub->where('booking_type', 'day_pass')
-                                ->orWhereColumn('check_in', 'check_out');
-                        })
-                            ->whereDate('check_in', '>=', $startDay)
-                            ->whereDate('check_in', '<=', $endDay);
-                    });
-                }
-            })
-            ->exists();
+        $candidates = $this->bookings()
+            ->whereIn('status', ['pending', 'confirmed', 'checked_in'])
+            ->whereDate('check_in', '<=', $reqOut->copy()->addDay()->toDateString())
+            ->whereDate('check_out', '>=', $reqIn->copy()->subDay()->toDateString())
+            ->get(['id', 'booking_type', 'check_in', 'check_out']);
+
+        foreach ($candidates as $existing) {
+            $bIn = Carbon::parse($existing->check_in);
+            $bOut = Carbon::parse($existing->check_out);
+
+            if ($bIn->format('H:i:s') === '00:00:00' && $bOut->format('H:i:s') === '00:00:00') {
+                [$bIn, $bOut] = $this->resolveStayWindow(
+                    $bIn,
+                    $bOut,
+                    $existing->booking_type === 'day_pass' ? 'day_pass' : 'overnight'
+                );
+            } elseif ($existing->booking_type === 'day_pass' && $bOut->lte($bIn)) {
+                $bOut = $bIn->copy()->endOfDay();
+            }
+
+            $bOutBuffered = $bOut->copy()->addMinutes($bufferMinutes);
+
+            if ($bIn->lt($reqOutBuffered) && $bOutBuffered->gt($reqIn)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public function hasBlackoutOverlap(Carbon $checkIn, Carbon $checkOut): bool

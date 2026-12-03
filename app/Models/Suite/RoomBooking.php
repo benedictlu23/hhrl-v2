@@ -108,7 +108,14 @@ class RoomBooking extends Model
 
     public function getNightsAttribute(): int
     {
-        return (int) $this->check_in->diffInDays($this->check_out);
+        if ($this->booking_type === 'day_pass') {
+            return 1;
+        }
+
+        return max(
+            1,
+            (int) $this->check_in->copy()->startOfDay()->diffInDays($this->check_out->copy()->startOfDay())
+        );
     }
 
     public function isPending(): bool
