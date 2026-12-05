@@ -152,4 +152,22 @@ class RoomBooking extends Model
     {
         return $this->payment_status === 'partial' || ($this->amount_paid > 0 && $this->balance_due > 0);
     }
+
+    /**
+     * Resolve the public URL for the payment proof, supporting both full URLs and legacy relative paths.
+     */
+    public function getPaymentProofUrlAttribute(): ?string
+    {
+        if (blank($this->payment_proof)) {
+            return null;
+        }
+
+        $path = (string) $this->payment_proof;
+
+        if (str_starts_with($path, 'http://') || str_starts_with($path, 'https://')) {
+            return $path;
+        }
+
+        return asset('storage/'.ltrim($path, '/'));
+    }
 }

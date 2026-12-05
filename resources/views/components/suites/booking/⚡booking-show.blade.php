@@ -457,11 +457,11 @@ new class () extends Component {
                             @endif
                         </div>
                         <div class="flex items-center gap-4">
-                            <a href="{{ asset('storage/'.$booking->payment_proof) }}" target="_blank" class="block w-28 h-28 rounded-xl overflow-hidden border-2 border-emerald-300 shadow-sm bg-white shrink-0 group">
-                                <img src="{{ asset('storage/'.$booking->payment_proof) }}" alt="Payment Proof" class="w-full h-full object-cover group-hover:scale-105 transition-transform">
+                            <a href="{{ $booking->payment_proof_url }}" target="_blank" class="block w-28 h-28 rounded-xl overflow-hidden border-2 border-emerald-300 shadow-sm bg-white shrink-0 group">
+                                <img src="{{ $booking->payment_proof_url }}" alt="Payment Proof" class="w-full h-full object-cover group-hover:scale-105 transition-transform">
                             </a>
                             <div class="space-y-2">
-                                <a href="{{ asset('storage/'.$booking->payment_proof) }}" target="_blank" class="text-xs text-emerald-700 font-bold hover:underline inline-flex items-center gap-1">
+                                <a href="{{ $booking->payment_proof_url }}" target="_blank" class="text-xs text-emerald-700 font-bold hover:underline inline-flex items-center gap-1">
                                     🔍 Click to inspect receipt screenshot ↗
                                 </a>
                                 @if($booking->balance_due > 0 && $booking->status !== 'cancelled')
