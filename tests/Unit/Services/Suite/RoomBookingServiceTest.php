@@ -476,7 +476,7 @@ it('handles housekeeping dashboard startCleaning, modal preview, staff assignmen
     expect($latestLog->fresh()->status)->toBe('dirty');
 
     Livewire::test('suites.housekeeping.housekeeping-dashboard')
-        ->call('assignStaff', $latestLog->id, (string) $assignee->id)
+        ->set("staffAssignments.{$latestLog->id}", (string) $assignee->id)
         ->call('startCleaning', $latestLog->id)
         ->call('openConfirmModal', $latestLog->id)
         ->set('housekeeperNote', 'Sanitized and mopped.')

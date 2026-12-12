@@ -45,4 +45,30 @@ class EmployeeApiController extends Controller
             });
         return response()->json($positions);
     }
+    public function getActiveBranchHousekeepers(Request $request)
+    {
+        $validated = $request->validate([
+            'branch_id' => ['required'],
+        ]);
+
+        $housekeepers = Employee::query()
+            ->with(['position', 'user'])
+            ->where('branch_id', $validated['branch_id'])
+            ->where('status', 'ACTIVE')
+            ->whereHas('position', function ($query) {
+                $query->where('position_name', 'like', '%Housekeep%');
+            })
+            // ->whereHas('user') // remove if employees without a user account should still be returned
+            ->get()
+            ->map(function ($emp) {
+                return [
+                    'id' => $emp->user?->id ?? $emp->id,
+                    'label' => $emp->full_name,
+                    'description' => $emp->position?->position_name,
+                ];
+            })
+            ->values();
+
+        return response()->json($housekeepers);
+    }
 }

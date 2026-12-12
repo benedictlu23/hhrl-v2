@@ -20,6 +20,18 @@ new class extends Component
     public string $housekeeperNote = '';
 
     public ?string $flashMessage = null;
+    public int $branch_id;
+    public array $staffAssignments = [];
+
+    public function mount(): void
+    {
+        $this->branch_id = auth()->user()->branch_id ?? 1;
+        $this->staffAssignments = HousekeepingLog::query()
+            ->whereIn('status', ['dirty', 'in_progress'])
+            ->pluck('user_id', 'id')
+            ->map(fn ($staffId) => $staffId === null ? null : (string) $staffId)
+            ->all();
+    }
 
     public function startCleaning(HousekeepingService $service, int $logId): void
     {
@@ -43,7 +55,7 @@ new class extends Component
         }
     }
 
-    public function assignStaff(HousekeepingService $service, int $logId, string $staffId): void
+    public function assignStaff(HousekeepingService $service, int $logId, ?string $staffId): void
     {
         try {
             $log = $service->assignStaff($logId, filled($staffId) ? (int) $staffId : null);
@@ -60,6 +72,15 @@ new class extends Component
             \Log::error('Housekeeping assignStaff failed: '.$e->getMessage());
             $this->toast()->error('Error', 'Unable to assign staff: '.$e->getMessage())->send();
         }
+    }
+
+    public function updatedStaffAssignments(string|int|null $staffId, string $logId): void
+    {
+        $this->assignStaff(
+            app(HousekeepingService::class),
+            (int) $logId,
+            $staffId === null ? null : (string) $staffId,
+        );
     }
 
     public function openConfirmModal(int $logId): void
@@ -110,7 +131,7 @@ new class extends Component
     public function getStaffOptionsProperty(): EloquentCollection
     {
         return User::query()
-            ->whereIn('role', ['housekeeper', 'desk_staff', 'manager', 'admin'])
+            ->whereIn('role', ['housekeeper', 'manager', 'admin'])
             ->orderBy('name')
             ->get();
     }
@@ -262,16 +283,13 @@ new class extends Component
 
                         <div class="flex flex-wrap items-center gap-2 shrink-0 self-end md:self-center">
                             @if($latestLog && in_array($latestLog->status, ['dirty', 'in_progress'], true))
-                                <select wire:change="assignStaff({{ $latestLog->id }}, $event.target.value)"
-                                        aria-label="Assign staff for {{ $room->name }}"
-                                        class="px-2.5 py-2 bg-white border border-stone-200 rounded-xl text-xs font-medium text-stone-700 focus:outline-none focus:ring-2 focus:ring-emerald-500">
-                                    <option value="">-- Unassigned --</option>
-                                    @foreach($this->staffOptions as $staffOption)
-                                        <option value="{{ $staffOption->id }}" @selected((int) $latestLog->user_id === $staffOption->id)>
-                                            {{ $staffOption->name }}
-                                        </option>
-                                    @endforeach
-                                </select>
+                                <x-ts-select.styled
+                                    wire:model.live="staffAssignments.{{ $latestLog->id }}"
+                                    :request="route('api-housekeepers.active', ['branch_id' => $branch_id])"
+                                    placeholder="-- Unassigned --"
+                                    select="value:id"
+                                    aria-label="Assign staff for {{ $room->name }}"
+                                />
                             @endif
 
                             @if($latestLog && $latestLog->status === 'dirty')
@@ -338,16 +356,13 @@ new class extends Component
                                     {{ $logUnitLabel }} {{ $log->room?->room_number ?? '—' }}
                                 </td>
                                 <td class="px-4 py-3 text-xs">
-                                    <select wire:change="assignStaff({{ $log->id }}, $event.target.value)"
-                                            aria-label="Assign staff for log {{ $log->id }}"
-                                            class="px-2 py-1 bg-white border border-stone-200 rounded-lg text-xs font-medium text-stone-700 focus:outline-none focus:ring-2 focus:ring-emerald-500">
-                                        <option value="">-- Unassigned --</option>
-                                        @foreach($this->staffOptions as $staffOption)
-                                            <option value="{{ $staffOption->id }}" @selected((int) $log->user_id === $staffOption->id)>
-                                                {{ $staffOption->name }}{{ $staffOption->id === auth()->id() ? ' (You)' : '' }}
-                                            </option>
-                                        @endforeach
-                                    </select>
+                                    <x-ts-select.styled
+                                        wire:model.live="staffAssignments.{{ $log->id }}"
+                                        :request="route('api-housekeepers.active', ['branch_id' => $branch_id])"
+                                        placeholder="-- Unassigned --"
+                                        select="value:id"
+                                        aria-label="Assign staff for log {{ $log->id }}"
+                                    />
                                 </td>
                                 <td class="px-4 py-3">
                                     <span class="px-2.5 py-1 rounded-lg text-xs font-semibold {{ $log->status === 'in_progress' ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-800' }}">

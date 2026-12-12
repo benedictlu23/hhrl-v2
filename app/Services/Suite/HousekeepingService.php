@@ -56,7 +56,7 @@ class HousekeepingService
 
                 if (! $staff) {
                     throw ValidationException::withMessages([
-                        'staffId' => 'Select a valid staff member from the list.',
+                        'staffId' => 'Employee has no active user account.',
                     ]);
                 }
             }
@@ -77,10 +77,10 @@ class HousekeepingService
 
             $notes = trim((string) ($log->notes ?? ''));
             if (filled($note)) {
-                $notes = trim(($notes !== '' ? $notes.' | ' : '').'Housekeeper note: '.trim((string) $note));
+                $notes = trim(($notes !== '' ? $notes . ' | ' : '') . 'Housekeeper note: ' . trim((string) $note));
             }
             $actorName = $actor?->name ?? 'Housekeeper';
-            $notes = trim(($notes !== '' ? $notes.' | ' : '')."Confirmed clean by {$actorName} at ".now()->format('M d, Y h:i A'));
+            $notes = trim(($notes !== '' ? $notes . ' | ' : '') . "Confirmed clean by {$actorName} at " . now()->format('M d, Y h:i A'));
 
             $now = now();
             $log->update([
@@ -134,7 +134,7 @@ class HousekeepingService
                     'user_id' => $actor?->id,
                     'staff_name' => $actorName,
                     'status' => 'clean',
-                    'notes' => "{$baseNote} | Confirmed clean by {$actorName} at ".$now->format('M d, Y h:i A'),
+                    'notes' => "{$baseNote} | Confirmed clean by {$actorName} at " . $now->format('M d, Y h:i A'),
                     'cleaning_timestamp' => $now,
                     'completed_at' => $now,
                 ]);

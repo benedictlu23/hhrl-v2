@@ -139,6 +139,7 @@ Route::middleware('auth:sanctum')->get('/branches/active', [CompanyApiController
 // EMPLOYEE
 Route::middleware('auth:sanctum')->get('/employee/active', [EmployeeApiController::class, 'getActiveBranchEmployees'])->name('api.employee.all');
 Route::middleware('auth:sanctum')->get('/employee/positions', [EmployeeApiController::class, 'getActiveBranchEmployeePosition'])->name('api.employee.positions');
+Route::middleware('auth:sanctum')->get('/employee/active-approvers', [EmployeeApiController::class, 'getActiveBranchHousekeepers'])->name('api-housekeepers.active');
 
 
 // company names
