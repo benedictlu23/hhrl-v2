@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\AccountingApiController;
 use App\Http\Controllers\Api\Restaurant\RecipeApiController;
 use App\Http\Controllers\Api\PettyCashVoucherApiController;
 use App\Http\Controllers\Api\RevolvingFundApiController;
+use App\Http\Controllers\Api\SalaryFundApiController;
 use App\Http\Controllers\Api\CustomerApiController;
 use App\Http\Controllers\Api\DataManagement\BankApiController;
 use App\Http\Controllers\Api\Transaction\AflApiController;
@@ -86,6 +87,9 @@ Route::middleware('auth:sanctum')->get('/get-for-disbusement-cash-advances', [Em
 //revolving fund
 Route::middleware('auth:sanctum')->get('/get-revolving-fund-type', [RevolvingFundApiController::class, 'activeAcknowledgementForRevolvingFund'])->name('api.get.active.acknowledgement-for-revolving-fund');
 
+//salary fund
+Route::middleware('auth:sanctum')->get('/get-salary-fund-type', [SalaryFundApiController::class, 'activeAcknowledgementForSalaryFund'])->name('api.get.active.acknowledgement-for-salary-fund');
+
 // Accounting
 Route::middleware('auth:sanctum')->get('/get-selected-transaction_template', [AccountingApiController::class, 'selectedTransactionTemplate'])->name('api.get.selected-transaction_template');
 Route::middleware('auth:sanctum')->get('/get-active-account-type', [AccountingApiController::class, 'activeAccountType'])->name('api.get.active-account-type');
@@ -135,10 +139,12 @@ Route::middleware('auth:sanctum')->get('/item/measured-symbol', [ItemApiControll
 
 //BRANCHES
 Route::middleware('auth:sanctum')->get('/branches/active', [CompanyApiController::class, 'myBranches'])->name('api.my-branches');
+Route::middleware('auth:sanctum')->get('/branches/active-list', [CompanyApiController::class, 'getActiveBranches'])->name('api.branches.active');
 
 // EMPLOYEE
 Route::middleware('auth:sanctum')->get('/employee/active', [EmployeeApiController::class, 'getActiveBranchEmployees'])->name('api.employee.all');
 Route::middleware('auth:sanctum')->get('/employee/positions', [EmployeeApiController::class, 'getActiveBranchEmployeePosition'])->name('api.employee.positions');
+Route::middleware('auth:sanctum')->get('/employee/departments', [EmployeeApiController::class, 'getActiveBranchDepartments'])->name('api.employee.departments');
 Route::middleware('auth:sanctum')->get('/employee/active-approvers', [EmployeeApiController::class, 'getActiveBranchHousekeepers'])->name('api-housekeepers.active');
 
 

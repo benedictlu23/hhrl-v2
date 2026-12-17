@@ -23,13 +23,16 @@ class Employee extends Model
         'department_id',
         'contact_number',
         'status',
-        'birth_date'
+        'birth_date',
+        'gender',
+        'religion',
+        'address',
     ];
     protected $appends = ['full_name', 'position_name'];
 
     public function getPositionNameAttribute(): string
     {
-        return $this->position->position_name;
+        return $this->position?->position_name ?? '';
     }
 
 

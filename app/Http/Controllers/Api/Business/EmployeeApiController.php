@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers\Api\Business;
 
+use App\Models\Business\Department;
+use App\Models\Business\Employee;
+use App\Models\Settings\Position;
+use App\Models\Transaction\EmployeeAdvance;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
-use App\Models\Business\Employee;
-use App\Models\Transaction\EmployeeAdvance;
-use App\Models\Settings\Position;
 
 class EmployeeApiController extends Controller
 {
@@ -31,19 +33,58 @@ class EmployeeApiController extends Controller
         $lists = EmployeeAdvance::where('branch_id', $branchId)->where('status', 'FOR DISBURSEMENT')->get();
         return response()->json($lists);
     }
-    public function getActiveBranchEmployeePosition(Request $request)
+    public function getActiveBranchEmployeePosition(Request $request): JsonResponse
     {
         $companyId = $request->query('company_id');
-        $positions = Position::where('company_id', $companyId)
+        $search = $request->query('search');
+
+        $positions = Position::query()
             ->where('position_status', 'ACTIVE')
-            ->get()->map(function ($position) {
+            // ->when($companyId, function ($query) use ($companyId): void {
+            //     $query->where('company_id', $companyId);
+            // })
+            // ->when($search, function ($query) use ($search): void {
+            //     $query->where('position_name', 'like', "%{$search}%");
+            // })
+            ->orderBy('position_name')
+            ->get()
+            ->map(function (Position $position): array {
                 return [
                     'id' => $position->id,
                     'label' => $position->position_name,
                     'description' => $position->position_description,
                 ];
             });
+
         return response()->json($positions);
+    }
+
+    public function getActiveBranchDepartments(Request $request): JsonResponse
+    {
+        $branchId = $request->query('branch_id');
+        $search = $request->query('search');
+
+        if (! $branchId) {
+            return response()->json([]);
+        }
+
+        $departments = Department::query()
+            ->where('branch_id', $branchId)
+            ->where('department_status', 'ACTIVE')
+            ->when($search, function ($query) use ($search): void {
+                $query->where('department_name', 'like', "%{$search}%");
+            })
+            ->orderBy('department_name')
+            ->get()
+            ->map(function (Department $department): array {
+                return [
+                    'id' => $department->id,
+                    'label' => $department->department_name,
+                    'description' => $department->department_description,
+                ];
+            });
+
+        return response()->json($departments);
     }
     public function getActiveBranchHousekeepers(Request $request)
     {

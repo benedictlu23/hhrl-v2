@@ -7,6 +7,7 @@ use App\Models\Accounting\TransactionTemplate;
 use App\Services\Transaction\PettyCashVoucherService;
 use Illuminate\Support\Facades\Auth;
 use App\Services\Transaction\RevolvingFundService;
+use App\Services\Transaction\SalaryFundService;
 use App\Services\Transaction\AdvancesForLiquidationService;
 use App\Models\Transaction\AdvancesForLiquidation;
 use App\Models\Transaction\EmployeeAdvance;
@@ -66,6 +67,27 @@ new class extends Component
         $this->staticBalance = $this->dynamicBalance;
 
     }
+    public function updatedFundSource(): void
+    {
+        if ($this->fundSource === 'ADVANCES') {
+            return;
+        }
+
+        $this->aflId = null;
+        $this->hasEvent = false;
+        $this->staticBalance = $this->fundSource === 'SALARY'
+            ? SalaryFundService::currentBalance(Auth::user()->branch_id)
+            : RevolvingFundService::currentBalance(Auth::user()->branch_id);
+
+        if ($this->particularsRow) {
+            $this->debit_total = collect($this->particularsRow)->sum('debit');
+            $this->credit_total = collect($this->particularsRow)->sum('credit');
+            $this->dynamicBalance = $this->staticBalance - $this->credit_total;
+        } else {
+            $this->dynamicBalance = $this->staticBalance;
+        }
+    }
+
     public function updatedAflId(){
         if($this->aflId){
             $this->dynamicBalance = AdvancesForLiquidationService::currentBalance($this->aflId);
@@ -78,9 +100,11 @@ new class extends Component
             }
         }else{
             $this->hasEvent = false;
-            $this->dynamicBalance = RevolvingFundService::currentBalance(Auth::user()->branch_id);
+            $this->fundSource = $this->fundSource === 'SALARY' ? 'SALARY' : 'REVOLVING';
+            $this->dynamicBalance = $this->fundSource === 'SALARY'
+                ? SalaryFundService::currentBalance(Auth::user()->branch_id)
+                : RevolvingFundService::currentBalance(Auth::user()->branch_id);
             $this->staticBalance = $this->dynamicBalance;
-            $this->fundSource = 'REVOLVING';
         }
         if($this->particularsRow){
             $this->debit_total = collect($this->particularsRow)->sum('debit');
@@ -359,6 +383,18 @@ new class extends Component
         </div>
         <x-ts-card>
             <div>
+                @if(!$aflId)
+                    <div class="mb-3">
+                        <x-ts-select.native
+                            label="Fund Source"
+                            wire:model.live="fundSource"
+                            :options="[
+                                ['label' => 'Revolving Fund', 'value' => 'REVOLVING'],
+                                ['label' => 'Salary Fund', 'value' => 'SALARY'],
+                            ]"
+                        />
+                    </div>
+                @endif
                 <div class="grid gap-3 grid-cols-2 mt-3">
                     @if(!$isCashAdvance)
                         <div wire:key="afl-container">

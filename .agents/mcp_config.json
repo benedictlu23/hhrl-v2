@@ -6,6 +6,9 @@
                 "artisan",
                 "boost:mcp"
             ]
+        },
+        "tallstackui": {
+            "url": "https://tallstackui.com/mcp/tallstackui"
         }
     }
 }

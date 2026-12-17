@@ -10,23 +10,14 @@ use App\Models\Accounting\AccountType;
 use App\Models\Accounting\TransactionTemplate;
 use Illuminate\Support\Facades\DB;
 use App\Models\Transaction\RevolvingFund;
+use App\Models\Transaction\SalaryFund;
 use App\Models\Transaction\AdvancesForLiquidation;
 use App\Models\Transaction\PcvLiquidationSnapshot;
 use App\Models\Transaction\EmployeeAdvance;
 use App\Models\Transaction\CashReturn;
 
-
-
-
-
-
-
-
-
-
 class PettyCashVoucherService
 {
-
     protected $branch;
     protected $pettyCashVoucher;
     protected $pettyCashVoucherDetail;
@@ -34,9 +25,11 @@ class PettyCashVoucherService
     protected $accountType;
     protected $transactionTemplate;
     protected $revolvingFund;
+    protected $salaryFund;
     protected $advancesForLiquidation;
     protected $pcvLiquidationSnapshot;
     private $activeRevolving;
+    private $activeSalaryFund;
     protected $employeeAdvance;
 
 
@@ -52,6 +45,7 @@ class PettyCashVoucherService
         AccountType $accountType,
         TransactionTemplate $transactionTemplate,
         RevolvingFund $revolvingFund,
+        SalaryFund $salaryFund,
         AdvancesForLiquidation $advancesForLiquidation,
         PcvLiquidationSnapshot $pcvLiquidationSnapshot,
         EmployeeAdvance $employeeAdvance
@@ -63,6 +57,7 @@ class PettyCashVoucherService
         $this->accountType = $accountType;
         $this->transactionTemplate = $transactionTemplate;
         $this->revolvingFund = $revolvingFund;
+        $this->salaryFund = $salaryFund;
         $this->advancesForLiquidation = $advancesForLiquidation;
         $this->pcvLiquidationSnapshot = $pcvLiquidationSnapshot;
         $this->employeeAdvance = $employeeAdvance;
@@ -123,21 +118,38 @@ class PettyCashVoucherService
 
             $pcv->pettyCashVoucherDetail()->createMany($pcvItems);
 
-            // check if the fund source passed is revolving fund else AFL fund
+            // check if the fund source passed is revolving fund, salary fund, or AFL fund
             $balance = $data['fund_balance'] - $data['total_amount'];
             if ($data['fund_source'] == 'REVOLVING') {
                 $this->activeRevolving = $this->revolvingFund->where('branch_id', $branchId)->where('status', 'OPEN')->first();
-                if ($this->activeRevolving) {
-                    //save expense on revolving fund ledger
-                    $this->activeRevolving->revolvingFundSnapshot()->create([
-                        'type' => 'OUT',
-                        'pcv_id' => $pcv->id,
-                        'status' => $data['status'] == 'OPEN' ? 'FINAL' : 'DRAFT',
-                        'amount' => $data['total_amount'],
-                        'balance' => $balance,
-                        'description' => 'PETTY CASH VOUCHER',
-                    ]);
+                if (! $this->activeRevolving) {
+                    throw new \DomainException('No open revolving fund batch found for this branch.');
                 }
+
+                //save expense on revolving fund ledger
+                $this->activeRevolving->revolvingFundSnapshot()->create([
+                    'type' => 'OUT',
+                    'pcv_id' => $pcv->id,
+                    'status' => $data['status'] == 'OPEN' ? 'FINAL' : 'DRAFT',
+                    'amount' => $data['total_amount'],
+                    'balance' => $balance,
+                    'description' => 'PETTY CASH VOUCHER',
+                ]);
+            } elseif ($data['fund_source'] == 'SALARY') {
+                $this->activeSalaryFund = $this->salaryFund->where('branch_id', $branchId)->where('status', 'OPEN')->first();
+                if (! $this->activeSalaryFund) {
+                    throw new \DomainException('No open salary fund batch found for this branch.');
+                }
+
+                $this->activeSalaryFund->salaryFundSnapshot()->create([
+                    'type' => 'OUT',
+                    'pcv_id' => $pcv->id,
+                    'employee_id' => $pcv->created_by,
+                    'status' => $data['status'] == 'OPEN' ? 'FINAL' : 'DRAFT',
+                    'amount' => $data['total_amount'],
+                    'balance' => $balance,
+                    'description' => 'PETTY CASH VOUCHER',
+                ]);
             } else {
                 $afl = $this->advancesForLiquidation->findOrFail($data['afl_id']);
                 $afl->advanceLiquidationSnapshot()->create([
@@ -167,7 +179,7 @@ class PettyCashVoucherService
                         'amount'            => $data['total_amount'],
                         'balance'           => $data['total_amount'],
                         'pcv_id'            => $pcv->id,
-                        'revolving_fund_id' => $this->activeRevolving->id,
+                        'revolving_fund_id' => $this->activeRevolving?->id,
                     ]);
 
                     // 3. Update the advance status if open
@@ -218,26 +230,44 @@ class PettyCashVoucherService
                 'transaction_title' => $transactionTitle,
             ]);
 
-            // Delete existing PCV details, AFL snapshots, and Revolving Fund snapshots related to this PCV before inserting updated records
+            // Delete existing PCV details, AFL snapshots, Revolving Fund, and Salary Fund snapshots related to this PCV before inserting updated records
             $pcv->advancesForLiquidationSnapshot()->delete();
             $pcv->revolvingFundSnapshot()->delete();
+            $pcv->salaryFundSnapshot()->delete();
             $pcv->pettyCashVoucherDetail()->delete();
             $pcv->pettyCashVoucherDetail()->createMany($itemsToInsert);
-            // check if the fund source passed is revolving fund else AFL fund
+            // check if the fund source passed is revolving fund, salary fund, or AFL fund
             $balance = $data['fund_balance'] - $data['total_amount'];
             if ($data['fund_source'] == 'REVOLVING') {
                 $this->activeRevolving = $this->revolvingFund->where('branch_id', $data['branch_id'])->where('status', 'OPEN')->first();
-                if ($this->activeRevolving) {
-                    //save expense on revolving fund ledger
-                    $this->activeRevolving->revolvingFundSnapshot()->create([
-                        'type' => 'OUT',
-                        'pcv_id' => $pcv->id,
-                        'status' => $data['status'] == 'OPEN' ? 'FINAL' : 'DRAFT',
-                        'amount' => $data['total_amount'],
-                        'balance' => $balance,
-                        'description' => 'PETTY CASH VOUCHER',
-                    ]);
+                if (! $this->activeRevolving) {
+                    throw new \DomainException('No open revolving fund batch found for this branch.');
                 }
+
+                //save expense on revolving fund ledger
+                $this->activeRevolving->revolvingFundSnapshot()->create([
+                    'type' => 'OUT',
+                    'pcv_id' => $pcv->id,
+                    'status' => $data['status'] == 'OPEN' ? 'FINAL' : 'DRAFT',
+                    'amount' => $data['total_amount'],
+                    'balance' => $balance,
+                    'description' => 'PETTY CASH VOUCHER',
+                ]);
+            } elseif ($data['fund_source'] == 'SALARY') {
+                $this->activeSalaryFund = $this->salaryFund->where('branch_id', $data['branch_id'])->where('status', 'OPEN')->first();
+                if (! $this->activeSalaryFund) {
+                    throw new \DomainException('No open salary fund batch found for this branch.');
+                }
+
+                $this->activeSalaryFund->salaryFundSnapshot()->create([
+                    'type' => 'OUT',
+                    'pcv_id' => $pcv->id,
+                    'employee_id' => $pcv->created_by,
+                    'status' => $data['status'] == 'OPEN' ? 'FINAL' : 'DRAFT',
+                    'amount' => $data['total_amount'],
+                    'balance' => $balance,
+                    'description' => 'PETTY CASH VOUCHER',
+                ]);
             } else {
                 $afl = $this->advancesForLiquidation->findOrFail($data['afl_id']);
                 $afl->advanceLiquidationSnapshot()->create([
@@ -254,9 +284,8 @@ class PettyCashVoucherService
             if ($data['isCashAdvance']) {
                 // 1. Fetch to a local variable. Use find() or fail gracefully if needed.
                 $employeeAdvance = $this->employeeAdvance->find($data['employee_advance_id']);
-                // delete the currnet snapshot from employee advance
-                $employeeAdvance->employeeAdvanceSnapshot()->delete();
                 if ($employeeAdvance) {
+                    $employeeAdvance->employeeAdvanceSnapshot()->delete();
                     $isOpen = ($data['status'] === 'OPEN');
 
                     // 2. Create the snapshot
@@ -267,7 +296,7 @@ class PettyCashVoucherService
                         'amount'            => $data['total_amount'],
                         'balance'           => $data['total_amount'],
                         'pcv_id'            => $pcv->id,
-                        'revolving_fund_id' => $this->activeRevolving->id,
+                        'revolving_fund_id' => $this->activeRevolving?->id,
                     ]);
 
                     // 3. Update the advance status if open

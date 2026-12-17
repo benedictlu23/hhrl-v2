@@ -6,7 +6,6 @@ use App\Models\Business\Employee;
 use App\Models\Business\Customer;
 use App\Models\Inventory\PurchaseOrder;
 use App\Models\BanquetEvent\Event;
-
 use Illuminate\Database\Eloquent\Model;
 
 class PettyCashVoucher extends Model
@@ -82,6 +81,10 @@ class PettyCashVoucher extends Model
     public function revolvingFundSnapshot()
     {
         return $this->hasOne(RevolvingFundSnapshot::class, 'pcv_id');
+    }
+    public function salaryFundSnapshot()
+    {
+        return $this->hasOne(SalaryFundSnapshot::class, 'pcv_id');
     }
     public function advancesForLiquidationSnapshot()
     {
