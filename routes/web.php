@@ -135,6 +135,8 @@ Route::middleware(['auth'])->group(function () {
     Volt::route('/employees-advances-show/{id}', 'transactions.employees-advances.employees-advances-view')->name('employees-advances.view');
     Volt::route('/employees-advances-edit/{id}', 'transactions.employees-advances.employees-advances-edit')->name('employees-advances.edit');
 
+    // SALARY FUND
+    Volt::route('/salary-fund/overview', 'transactions.salary-fund.salary-fund-overview')->name('salary-fund.overview');
 
     //Acknowledgement Receipt
     Volt::route('/acknowledgement-receipt/summary', 'transactions.acknowledgement-receipt.acknowledgement-receipt-summary')->name('acknowledgement-receipt.summary');
