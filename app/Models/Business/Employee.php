@@ -42,6 +42,17 @@ class Employee extends Model
     {
         return $this->belongsTo(Position::class, 'position_id');
     }
+
+    public function department()
+    {
+        return $this->belongsTo(Department::class, 'department_id');
+    }
+
+    public function branch()
+    {
+        return $this->belongsTo(Branch::class, 'branch_id');
+    }
+
     public function signatory()
     {
         return $this->hasMany(Signatory::class, 'employee_id');

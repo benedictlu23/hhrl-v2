@@ -11,14 +11,18 @@ return new class extends Migration
      */
     public function up(): void
     {
+
         Schema::create('salary_fund_snapshots', function (Blueprint $table) {
             $table->id();
             $table->foreignId('salary_fund_id')->constrained('salary_funds')->onDelete('cascade');
-            $table->enum('type', ['IN', 'OUT']);
+            $table->enum('type', ['IN', 'OUT'])->default('IN');
             $table->enum('status', ['DRAFT', 'FINAL', 'CANCELLED'])->default('DRAFT');
+            $table->string('description')->nullable();
             $table->foreignId('employee_id')->constrained('employees')->onDelete('cascade');
             $table->decimal('amount', 10, 2);
-            $table->string('status')->default('pending'); // pending, approved, rejected
+            $table->decimal('balance', 10, 2);
+            $table->foreignId('acknowledgedment_id')->nullable()->constrained('acknowledgement_receipts')->onDelete('cascade');
+            $table->foreignId('pcv_id')->nullable()->constrained('petty_cash_vouchers')->onDelete('cascade');
             $table->timestamps();
         });
     }
@@ -26,8 +30,5 @@ return new class extends Migration
     /**
      * Reverse the migrations.
      */
-    public function down(): void
-    {
-        //
-    }
+    public function down(): void {}
 };

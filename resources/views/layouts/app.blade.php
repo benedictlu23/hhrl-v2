@@ -558,6 +558,13 @@
                                 </x-slot:icon>
                             </x-ts-side-bar.item>
                         @endif
+                         @if(auth()->user()->hasPermission('Employees'))
+                            <x-ts-side-bar.item text="Employees" :route="route('employees.list')">
+                                <x-slot:icon>
+                                        <x-icon-dot class="w-5 h-5" />
+                                </x-slot:icon>
+                            </x-ts-side-bar.item>
+                        @endif
                     </x-ts-side-bar.item>
                     @endif
 

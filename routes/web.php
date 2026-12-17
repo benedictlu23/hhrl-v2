@@ -216,6 +216,9 @@ Route::middleware(['auth'])->group(function () {
     volt::route('/accounting/template-create/{id?}', 'accounting.coa-management.template-create')->name('accounting.template-create');
     volt::route('/accounting/template-edit/{id}', 'accounting.coa-management.template-create')->name('accounting.template-edit');
 
+    // BUSINESS
+    volt::route('/business/employees/list', 'business.employee.employees-summary')->name('employees.list');
+
     // DATA MANAGEMENT
     volt::route('/data-management/data-management-tab', 'data-management.data-management-tab')->name('data-management.tab');
 });
