@@ -3,6 +3,7 @@
 use App\Services\DataManagement\ItemService;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Auth;
+use Livewire\Attributes\Computed;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -11,7 +12,6 @@ new class () extends Component {
 
     public ?string $search = null;
     public int $quantity = 20;
-    public array $cardex = [];
     public array $sort = [
         'column' => 'item_description',
         'direction' => 'asc',
@@ -27,9 +27,10 @@ new class () extends Component {
         ['index' => 'item_status', 'label' => 'Status'],
     ];
 
-    public function mount(): void
+    #[Computed]
+    public function cardex(): array
     {
-        $this->cardex = app(ItemService::class)->cardexRecords(Auth::user()->branch_id, Auth::user()->branch->company_id);
+        return app(ItemService::class)->cardexRecords(Auth::user()->branch_id, Auth::user()->branch->company_id);
     }
 
     public function updatingSearch(): void
@@ -50,6 +51,9 @@ new class () extends Component {
     public function with(): array
     {
         $rows = collect($this->cardex);
+        $totalBalance = $rows->sum('balance');
+        $totalAvailable = $rows->sum('available');
+        $totalReserved = $rows->sum('reserved');
         $search = mb_strtolower(trim($this->search ?? ''));
 
         if ($search !== '') {
@@ -80,6 +84,9 @@ new class () extends Component {
         $currentPage = min($currentPage, $lastPage);
 
         return [
+            'totalBalance' => $totalBalance,
+            'totalAvailable' => $totalAvailable,
+            'totalReserved' => $totalReserved,
             'rows' => new LengthAwarePaginator(
                 $rows->forPage($currentPage, $perPage)->values(),
                 $rows->count(),
@@ -95,15 +102,15 @@ new class () extends Component {
 <div>
     <div class="grid grid-cols-1 gap-4 mb-4 sm:grid-cols-3">
         <x-ts-stats
-            :number="number_format(collect($cardex)->sum('balance'), 2)"
+            :number="number_format($totalBalance, 2)"
             title="Total Balance"
         />
         <x-ts-stats
-            :number="number_format(collect($cardex)->sum('available'), 2)"
+            :number="number_format($totalAvailable, 2)"
             title="Total Available"
         />
         <x-ts-stats
-            :number="number_format(collect($cardex)->sum('reserved'), 2)"
+            :number="number_format($totalReserved, 2)"
             title="Total Reserved"
         />
     </div>
