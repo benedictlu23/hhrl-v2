@@ -3,8 +3,9 @@
 use Livewire\Component;
 use App\Models\Business\Customer;
 use TallStackUi\Traits\Interactions;
-use App\Services\Transaction\AcknowledgementReceiptService;
 use App\Models\Transaction\Acknowledgement;
+use App\Services\Transaction\AcknowledgementReceiptService;
+use Illuminate\Support\Facades\Auth;
 
 
 new class extends Component
@@ -26,6 +27,8 @@ new class extends Component
     public $amountInWords;
     public $isDraft;
     public $reference;
+    public $targetFund = 'REVOLVING';
+    public $isEventSelected = false;
 
     public function mount($id)
     {
@@ -36,9 +39,14 @@ new class extends Component
 
     public function fetchData()
     {
-        $data = Acknowledgement::find($this->arId);
+        $data = Acknowledgement::with('customer')->findOrFail($this->arId);
+
+        if ((int) $data->branch_id !== (int) Auth::user()->branch_id) {
+            abort(403, 'Unauthorized branch access.');
+        }
+
         $this->customerId = $data->customer_id;
-        $this->address = $data->customer->customer_address;
+        $this->address = $data->customer?->customer_address;
         $this->accountName = $data->account_name;
         $this->bankId = $data->bank_id;
         $this->eventId = $data->event_id;
@@ -47,10 +55,12 @@ new class extends Component
         $this->checkStatus = $data->check_status;
         $this->checkAmount = $data->check_amount;
         $this->checkAmountNumeric = $data->check_amount;
-        $this->note = $data->note;
+        $this->note = $data->notes;
         $this->amountInWords = $data->amount_in_words;
         $this->isDraft = $data->status == 'DRAFT' ? true : false;
         $this->reference = $data->reference;
+        $this->targetFund = $data->target_fund ?? 'REVOLVING';
+        $this->isEventSelected = $this->targetFund === 'EVENT';
 
     }
 
@@ -68,79 +78,10 @@ new class extends Component
         $this->checkAmountNumeric = $number;
         if($number < 0){
             $this->checkAmount = 0;
-            $this->amountInWords = $this->convertNumberToWords(0);
+            $this->amountInWords = AcknowledgementReceiptService::convertNumberToWords(0);
             return;
         }
-        $this->amountInWords = $this->convertNumberToWords($number);
-    }
-
-    private function convertNumberToWords($number)
-    {
-        // Separate pesos and centavos
-        $pesos = floor($number);
-        $centavos = round(($number - $pesos) * 100);
-
-        // Convert pesos to words
-        $pesosInWords = $this->numberToWords($pesos);
-        $result = ucfirst($pesosInWords) . ' PESO' . ($pesos != 1 ? 'S' : '');
-
-        // Add centavos if any
-        if ($centavos > 0) {
-            $centavosInWords = $this->numberToWords($centavos);
-            $result .= ' AND ' . $centavosInWords . ' CENTAVO' . ($centavos != 1 ? 'S' : '');
-        }
-
-        return $result . ' ONLY';
-    }
-
-    private function numberToWords($number)
-    {
-        $ones = ['', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE'];
-        $tens = ['', '', 'TWENTY', 'THIRTY', 'FORTY', 'FIFTY', 'SIXTY', 'SEVENTY', 'EIGHTY', 'NINETY'];
-        $teens = ['TEN', 'ELEVEN', 'TWELVE', 'THIRTEEN', 'FOURTEEN', 'FIFTEEN', 'SIXTEEN', 'SEVENTEEN', 'EIGHTEEN', 'NINETEEN'];
-
-        if ($number == 0) return 'ZERO';
-
-        $words = '';
-
-        // Billions
-        if ($number >= 1000000000) {
-            $words .= $this->numberToWords(floor($number / 1000000000)) . ' BILLION ';
-            $number %= 1000000000;
-        }
-
-        // Millions
-        if ($number >= 1000000) {
-            $words .= $this->numberToWords(floor($number / 1000000)) . ' MILLION ';
-            $number %= 1000000;
-        }
-
-        // Thousands
-        if ($number >= 1000) {
-            $words .= $this->numberToWords(floor($number / 1000)) . ' THOUSAND ';
-            $number %= 1000;
-        }
-
-        // Hundreds
-        if ($number >= 100) {
-            $words .= $ones[floor($number / 100)] . ' HUNDRED ';
-            $number %= 100;
-        }
-
-        // Tens and ones
-        if ($number >= 20) {
-            $words .= $tens[floor($number / 10)] . ' ';
-            $number %= 10;
-        } elseif ($number >= 10) {
-            $words .= $teens[$number - 10] . ' ';
-            $number = 0;
-        }
-
-        if ($number > 0) {
-            $words .= $ones[$number] . ' ';
-        }
-
-        return trim($words);
+        $this->amountInWords = AcknowledgementReceiptService::convertNumberToWords($number);
     }
 
 
@@ -165,23 +106,38 @@ new class extends Component
 
             <div class="grid grid-cols-1 md:grid-cols-12 gap-5">
                 <div class="grid grid-cols-9 md:col-span-12 gap-10">
-                    <div class="md:col-span-4">
-                        <x-ts-select.styled
-                            :request="route('api.active.event', ['branch_id' => auth()->user()->branch_id])"
-                            label="Associated Event"
-                            select="label:event_name|value:id|description:reference"
-                            placeholder="Select event"
-                            wire:model='eventId'
-                            readonly
+                    <div class="md:col-span-3">
+                        <x-ts-select.native
+                            label="Fund Source"
+                            wire:model="targetFund"
+                            :options="[
+                                ['label' => 'Revolving Fund', 'value' => 'REVOLVING'],
+                                ['label' => 'Salary Fund', 'value' => 'SALARY'],
+                                ['label' => 'Event', 'value' => 'EVENT'],
+                            ]"
+                            disabled
                         />
                     </div>
+
+                    @if($isEventSelected)
+                        <div class="md:col-span-3">
+                            <x-ts-select.styled
+                                :request="route('api.get.active.funded-event', ['branch_id' => auth()->user()->branch_id])"
+                                label="Associated Event"
+                                select="label:event_name|value:id|description:reference"
+                                placeholder="Select event"
+                                wire:model='eventId'
+                                readonly
+                            />
+                        </div>
+                    @endif
                 </div>
 
                 <div class="md:col-span-12">
                         <x-ts-select.styled searchable
                                             :request="route('api.get.branch-customers', ['branch_id' => auth()->user()->branch_id])"
                                             label="RECEIVED FROM (SOURCE)"
-                                            select="label:full_name|value:id|description:customer_address"
+                                            select="label:name|value:id|description:description"
                                             placeholder="Select source (customer)"
                                             wire:model.live="customerId"
                                             readonly

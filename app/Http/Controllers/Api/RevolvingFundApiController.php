@@ -10,9 +10,19 @@ class RevolvingFundApiController extends Controller
 {
     public function activeAcknowledgementForRevolvingFund(Request $request)
     {
-        $branchId = $request->query('branch_id');
-        $acknowledgement = Acknowledgement::where('branch_id', $branchId)->where('status', 'OPEN')->get();
-        return response()->json($acknowledgement);
+        $userBranchId = $request->user()?->branch_id;
+        $branchId = $request->query('branch_id', $userBranchId);
 
+        if ($userBranchId !== null && (int) $branchId !== (int) $userBranchId) {
+            abort(403, 'Unauthorized branch access.');
+        }
+
+        $acknowledgement = Acknowledgement::query()
+            ->where('branch_id', $branchId)
+            ->where('status', 'OPEN')
+            ->where('target_fund', 'REVOLVING')
+            ->get();
+
+        return response()->json($acknowledgement);
     }
 }

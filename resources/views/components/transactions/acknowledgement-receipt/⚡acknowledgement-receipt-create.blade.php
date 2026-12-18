@@ -25,11 +25,13 @@ new class extends Component
     public $note;
     public $amountInWords;
     public $status;
+    public $isEventSelected = false;
+    public $targetFund = 'REVOLVING';
 
 
     protected $rules =[
         'customerId' => 'required|exists:customers,id',
-        'eventId' => 'nullable|exists:banquet_events,id',
+        'eventId' => 'required_if:targetFund,EVENT|nullable|exists:banquet_events,id',
         'bankId' => 'required|exists:banks,id',
         'accountName' => 'required',
         'checkNumber' => 'required',
@@ -37,8 +39,18 @@ new class extends Component
         'checkStatus' => 'required|in:CURRENT,POST-DATED',
         'checkAmountNumeric' => 'required|numeric|min:1',
         'note' => 'nullable|string|max:150',
+        'targetFund' => 'required|in:REVOLVING,EVENT,SALARY',
         ];
 
+    
+    public function updatedTargetFund($value): void
+    {
+        $this->isEventSelected = $value === 'EVENT';
+        if (!$this->isEventSelected) {
+            $this->eventId = null;
+        }
+    }
+    
     public function updatedCustomerId($value)
     {
         $data = Customer::find($value);
@@ -53,79 +65,10 @@ new class extends Component
         $this->checkAmountNumeric = $number;
         if($number < 0){
             $this->checkAmount = 0;
-            $this->amountInWords = $this->convertNumberToWords(0);
+            $this->amountInWords = AcknowledgementReceiptService::convertNumberToWords(0);
             return;
         }
-        $this->amountInWords = $this->convertNumberToWords($number);
-    }
-
-    private function convertNumberToWords($number)
-    {
-        // Separate pesos and centavos
-        $pesos = floor($number);
-        $centavos = round(($number - $pesos) * 100);
-
-        // Convert pesos to words
-        $pesosInWords = $this->numberToWords($pesos);
-        $result = ucfirst($pesosInWords) . ' PESO' . ($pesos != 1 ? 'S' : '');
-
-        // Add centavos if any
-        if ($centavos > 0) {
-            $centavosInWords = $this->numberToWords($centavos);
-            $result .= ' AND ' . $centavosInWords . ' CENTAVO' . ($centavos != 1 ? 'S' : '');
-        }
-
-        return $result . ' ONLY';
-    }
-
-    private function numberToWords($number)
-    {
-        $ones = ['', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE'];
-        $tens = ['', '', 'TWENTY', 'THIRTY', 'FORTY', 'FIFTY', 'SIXTY', 'SEVENTY', 'EIGHTY', 'NINETY'];
-        $teens = ['TEN', 'ELEVEN', 'TWELVE', 'THIRTEEN', 'FOURTEEN', 'FIFTEEN', 'SIXTEEN', 'SEVENTEEN', 'EIGHTEEN', 'NINETEEN'];
-
-        if ($number == 0) return 'ZERO';
-
-        $words = '';
-
-        // Billions
-        if ($number >= 1000000000) {
-            $words .= $this->numberToWords(floor($number / 1000000000)) . ' BILLION ';
-            $number %= 1000000000;
-        }
-
-        // Millions
-        if ($number >= 1000000) {
-            $words .= $this->numberToWords(floor($number / 1000000)) . ' MILLION ';
-            $number %= 1000000;
-        }
-
-        // Thousands
-        if ($number >= 1000) {
-            $words .= $this->numberToWords(floor($number / 1000)) . ' THOUSAND ';
-            $number %= 1000;
-        }
-
-        // Hundreds
-        if ($number >= 100) {
-            $words .= $ones[floor($number / 100)] . ' HUNDRED ';
-            $number %= 100;
-        }
-
-        // Tens and ones
-        if ($number >= 20) {
-            $words .= $tens[floor($number / 10)] . ' ';
-            $number %= 10;
-        } elseif ($number >= 10) {
-            $words .= $teens[$number - 10] . ' ';
-            $number = 0;
-        }
-
-        if ($number > 0) {
-            $words .= $ones[$number] . ' ';
-        }
-
-        return trim($words);
+        $this->amountInWords = AcknowledgementReceiptService::convertNumberToWords($number);
     }
 
     public function saveAsDraftAction(){
@@ -170,6 +113,7 @@ new class extends Component
                 'check_status' => $this->checkStatus,
                 'note' => $this->note,
                 'status' => $this->status,
+                'target_fund' => $this->targetFund,
                 'created_by' => Auth::user()->emp_id,
                 'company_id' => Auth::user()->branch->company_id,
             ];
@@ -191,6 +135,8 @@ new class extends Component
     {
         $this->customerId = null;
         $this->eventId = null;
+        $this->targetFund = 'REVOLVING';
+        $this->isEventSelected = false;
         $this->bankId = null;
         $this->accountName = null;
         $this->checkNumber = null;
@@ -227,15 +173,29 @@ new class extends Component
                         </div>
                     </div>
 
-                    <div class="md:col-span-4">
-                        <x-ts-select.styled
-                            :request="route('api.get.active.funded-event', ['branch_id' => auth()->user()->branch_id])"
-                            label="Associated Event"
-                            select="label:event_name|value:id|description:reference"
-                            placeholder="Select event"
-                            wire:model='eventId'
+                    <div class="md:col-span-3">
+                        <x-ts-select.native
+                            label="Fund Source"
+                            wire:model.live="targetFund"
+                            :options="[
+                                ['label' => 'Revolving Fund', 'value' => 'REVOLVING'],
+                                ['label' => 'Salary Fund', 'value' => 'SALARY'],
+                                ['label' => 'Event', 'value' => 'EVENT'],
+                            ]"
                         />
                     </div>
+
+                    @if($isEventSelected)
+                        <div class="md:col-span-3">
+                            <x-ts-select.styled
+                                :request="route('api.get.active.funded-event', ['branch_id' => auth()->user()->branch_id])"
+                                label="Associated Event"
+                                select="label:event_name|value:id|description:reference"
+                                placeholder="Select event"
+                                wire:model='eventId'
+                            />
+                        </div>
+                    @endif
                 </div>
 
                 <div class="md:col-span-12">

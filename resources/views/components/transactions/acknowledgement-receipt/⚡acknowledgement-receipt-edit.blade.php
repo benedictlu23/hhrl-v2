@@ -26,11 +26,13 @@ new class extends Component
     public $amountInWords;
     public $status;
     public $reference;
+    public $isEventSelected = false;
+    public $targetFund = 'REVOLVING';
 
 
     protected $rules =[
         'customerId' => 'required|exists:customers,id',
-        'eventId' => 'nullable|exists:banquet_events,id',
+        'eventId' => 'required_if:targetFund,EVENT|nullable|exists:banquet_events,id',
         'bankId' => 'required|exists:banks,id',
         'accountName' => 'required',
         'checkNumber' => 'required',
@@ -38,6 +40,7 @@ new class extends Component
         'checkStatus' => 'required|in:CURRENT,POST-DATED',
         'checkAmountNumeric' => 'required|numeric|min:1',
         'note' => 'nullable|string|max:150',
+        'targetFund' => 'required|in:REVOLVING,EVENT,SALARY',
         ];
 
 
@@ -49,10 +52,27 @@ new class extends Component
 
     }
 
+    public function updatedTargetFund($value): void
+    {
+        $this->isEventSelected = $value === 'EVENT';
+        if (! $this->isEventSelected) {
+            $this->eventId = null;
+        }
+    }
+
     public function fetchData()
     {
-        $data = Acknowledgement::find($this->arId);
-        $this->address = $data->customer->customer_address;
+        $data = Acknowledgement::with('customer')->findOrFail($this->arId);
+
+        if ((int) $data->branch_id !== (int) Auth::user()->branch_id) {
+            abort(403, 'Unauthorized branch access.');
+        }
+
+        if ($data->status !== 'DRAFT') {
+            abort(403, 'Only draft acknowledgement receipts can be edited.');
+        }
+
+        $this->address = $data->customer?->customer_address;
         $this->customerId = $data->customer_id;
         $this->accountName = $data->account_name;
         $this->bankId = $data->bank_id;
@@ -62,10 +82,12 @@ new class extends Component
         $this->checkStatus = $data->check_status;
         $this->checkAmount = $data->check_amount;
         $this->checkAmountNumeric = $data->check_amount;
-        $this->note = $data->note;
+        $this->note = $data->notes;
         $this->amountInWords = $data->amount_in_words;
         $this->status = $data->status;
         $this->reference = $data->reference;
+        $this->targetFund = $data->target_fund ?? 'REVOLVING';
+        $this->isEventSelected = $this->targetFund === 'EVENT';
 
     }
 
@@ -83,79 +105,10 @@ new class extends Component
         $this->checkAmountNumeric = $number;
         if($number < 0){
             $this->checkAmount = 0;
-            $this->amountInWords = $this->convertNumberToWords(0);
+            $this->amountInWords = AcknowledgementReceiptService::convertNumberToWords(0);
             return;
         }
-        $this->amountInWords = $this->convertNumberToWords($number);
-    }
-
-    private function convertNumberToWords($number)
-    {
-        // Separate pesos and centavos
-        $pesos = floor($number);
-        $centavos = round(($number - $pesos) * 100);
-
-        // Convert pesos to words
-        $pesosInWords = $this->numberToWords($pesos);
-        $result = ucfirst($pesosInWords) . ' PESO' . ($pesos != 1 ? 'S' : '');
-
-        // Add centavos if any
-        if ($centavos > 0) {
-            $centavosInWords = $this->numberToWords($centavos);
-            $result .= ' AND ' . $centavosInWords . ' CENTAVO' . ($centavos != 1 ? 'S' : '');
-        }
-
-        return $result . ' ONLY';
-    }
-
-    private function numberToWords($number)
-    {
-        $ones = ['', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE'];
-        $tens = ['', '', 'TWENTY', 'THIRTY', 'FORTY', 'FIFTY', 'SIXTY', 'SEVENTY', 'EIGHTY', 'NINETY'];
-        $teens = ['TEN', 'ELEVEN', 'TWELVE', 'THIRTEEN', 'FOURTEEN', 'FIFTEEN', 'SIXTEEN', 'SEVENTEEN', 'EIGHTEEN', 'NINETEEN'];
-
-        if ($number == 0) return 'ZERO';
-
-        $words = '';
-
-        // Billions
-        if ($number >= 1000000000) {
-            $words .= $this->numberToWords(floor($number / 1000000000)) . ' BILLION ';
-            $number %= 1000000000;
-        }
-
-        // Millions
-        if ($number >= 1000000) {
-            $words .= $this->numberToWords(floor($number / 1000000)) . ' MILLION ';
-            $number %= 1000000;
-        }
-
-        // Thousands
-        if ($number >= 1000) {
-            $words .= $this->numberToWords(floor($number / 1000)) . ' THOUSAND ';
-            $number %= 1000;
-        }
-
-        // Hundreds
-        if ($number >= 100) {
-            $words .= $ones[floor($number / 100)] . ' HUNDRED ';
-            $number %= 100;
-        }
-
-        // Tens and ones
-        if ($number >= 20) {
-            $words .= $tens[floor($number / 10)] . ' ';
-            $number %= 10;
-        } elseif ($number >= 10) {
-            $words .= $teens[$number - 10] . ' ';
-            $number = 0;
-        }
-
-        if ($number > 0) {
-            $words .= $ones[$number] . ' ';
-        }
-
-        return trim($words);
+        $this->amountInWords = AcknowledgementReceiptService::convertNumberToWords($number);
     }
 
         public function updateAsDraftAction(){
@@ -186,6 +139,11 @@ new class extends Component
     public function update(AcknowledgementReceiptService $acknowledgementReceiptService)
     {
         try {
+            $existing = Acknowledgement::findOrFail($this->arId);
+            if ((int) $existing->branch_id !== (int) Auth::user()->branch_id || $existing->status !== 'DRAFT') {
+                abort(403, 'Unauthorized or non-draft acknowledgement receipt.');
+            }
+
             // We structure it to match the $data array expected by the Service
             $data = [
                 'branch_id' => Auth::user()->branch_id,
@@ -200,7 +158,8 @@ new class extends Component
                 'check_status' => $this->checkStatus,
                 'note' => $this->note,
                 'status' => $this->status,
-                'created_by' => Auth::user()->emp_id,
+                'target_fund' => $this->targetFund,
+                'updated_by' => Auth::user()->emp_id,
                 'id' => $this->arId,
             ];
 
@@ -221,6 +180,8 @@ new class extends Component
     {
         $this->customerId = null;
         $this->eventId = null;
+        $this->targetFund = 'REVOLVING';
+        $this->isEventSelected = false;
         $this->bankId = null;
         $this->accountName = null;
         $this->checkNumber = null;
@@ -255,23 +216,36 @@ new class extends Component
 
             <div class="grid grid-cols-1 md:grid-cols-12 gap-5">
                 <div class="grid grid-cols-9 md:col-span-12 gap-10">
-                    <div class="md:col-span-4">
-                        <x-ts-select.styled
-                            :request="route('api.get.active.funded-event', ['branch_id' => auth()->user()->branch_id])"
-                            label="Associated Event"
-                            select="label:event_name|value:id|description:reference"
-                            placeholder="Select event"
-                            wire:model='eventId'
-
+                    <div class="md:col-span-3">
+                        <x-ts-select.native
+                            label="Fund Source"
+                            wire:model.live="targetFund"
+                            :options="[
+                                ['label' => 'Revolving Fund', 'value' => 'REVOLVING'],
+                                ['label' => 'Salary Fund', 'value' => 'SALARY'],
+                                ['label' => 'Event', 'value' => 'EVENT'],
+                            ]"
                         />
                     </div>
+
+                    @if($isEventSelected)
+                        <div class="md:col-span-3">
+                            <x-ts-select.styled
+                                :request="route('api.get.active.funded-event', ['branch_id' => auth()->user()->branch_id])"
+                                label="Associated Event"
+                                select="label:event_name|value:id|description:reference"
+                                placeholder="Select event"
+                                wire:model='eventId'
+                            />
+                        </div>
+                    @endif
                 </div>
 
                 <div class="md:col-span-12">
                         <x-ts-select.styled searchable
                                             :request="route('api.get.branch-customers', ['branch_id' => auth()->user()->branch_id])"
                                             label="RECEIVED FROM (SOURCE)"
-                                            select="label:full_name|value:id|description:customer_address"
+                                            select="label:name|value:id|description:description"
                                             placeholder="Select source (customer)"
                                             wire:model.live="customerId"
                                             required>

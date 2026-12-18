@@ -37,6 +37,7 @@ it('creates and rolls over a salary fund batch via the overview component', func
     $ack1 = Acknowledgement::query()->create([
         'branch_id' => $branch->id,
         'reference' => 'ACK-001',
+        'target_fund' => 'SALARY',
         'status' => 'OPEN',
         'check_number' => 'CHK-1001',
         'check_amount' => 50000,
@@ -61,6 +62,7 @@ it('creates and rolls over a salary fund batch via the overview component', func
     $ack2 = Acknowledgement::query()->create([
         'branch_id' => $branch->id,
         'reference' => 'ACK-002',
+        'target_fund' => 'SALARY',
         'status' => 'OPEN',
         'check_number' => 'CHK-1002',
         'check_amount' => 25000,
@@ -101,6 +103,7 @@ it('returns open acknowledgements for salary fund api', function (): void {
     Acknowledgement::query()->create([
         'branch_id' => $branch->id,
         'reference' => 'ACK-OPEN',
+        'target_fund' => 'SALARY',
         'status' => 'OPEN',
         'check_number' => 'CHK-2001',
         'check_amount' => 10000,
@@ -110,7 +113,19 @@ it('returns open acknowledgements for salary fund api', function (): void {
 
     Acknowledgement::query()->create([
         'branch_id' => $branch->id,
+        'reference' => 'ACK-REVOLVING',
+        'target_fund' => 'REVOLVING',
+        'status' => 'OPEN',
+        'check_number' => 'CHK-2003',
+        'check_amount' => 10000,
+        'check_date' => now()->toDateString(),
+        'account_name' => 'Main Account',
+    ]);
+
+    Acknowledgement::query()->create([
+        'branch_id' => $branch->id,
         'reference' => 'ACK-CLOSED',
+        'target_fund' => 'SALARY',
         'status' => 'CLOSED',
         'check_number' => 'CHK-2002',
         'check_amount' => 10000,

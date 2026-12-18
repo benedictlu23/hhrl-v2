@@ -6,7 +6,6 @@ use Illuminate\Database\Eloquent\Model;
 use App\Models\Business\Customer;
 use App\Models\DataManagement\Bank;
 
-
 class Acknowledgement extends Model
 {
     protected $table = 'acknowledgement_receipts';
@@ -15,6 +14,7 @@ class Acknowledgement extends Model
         'company_id',
         'event_id',
         'reference',
+        'target_fund',
         'customer_id',
         'status',
         'check_number',
@@ -37,12 +37,10 @@ class Acknowledgement extends Model
 
     public function customer()
     {
-               return $this->belongsTo(Customer::class, 'customer_id');
+        return $this->belongsTo(Customer::class, 'customer_id');
     }
     public function bank()
     {
         return $this->belongsTo(Bank::class, 'bank_id');
     }
-
-
 }

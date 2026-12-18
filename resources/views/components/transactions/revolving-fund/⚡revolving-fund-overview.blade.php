@@ -60,6 +60,12 @@ new class extends Component {
 
     public function replenishmentAction()
     {
+        if (! $this->acknowlegementId) {
+            $this->toast()->warning('Warning', 'Please select an acknowledgement first.')->send();
+
+            return;
+        }
+
         $this->dialog()
             ->question('Genearate new batch ?', 'Are you sure you want to generate a new batch?')
             ->confirm(
@@ -118,8 +124,26 @@ new class extends Component {
     }
     public function updatedAcknowlegementId()
     {
-        $data = Acknowledgement::find($this->acknowlegementId);
-        $this->source = $data->customer->full_name;
+        $this->currentBatchData = [];
+
+        if (! $this->acknowlegementId) {
+            $this->source = null;
+            $this->checkName = null;
+            $this->checkDate = null;
+            $this->checkNumber = null;
+            $this->checkAmount = null;
+            $this->note = null;
+
+            return;
+        }
+
+        $data = Acknowledgement::with('customer')->find($this->acknowlegementId);
+
+        if (! $data) {
+            return;
+        }
+
+        $this->source = $data->customer?->full_name;
         $this->checkName = $data->account_name;
         $this->checkDate = $data->check_date;
         $this->checkNumber = $data->check_number;

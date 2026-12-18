@@ -3,16 +3,14 @@
 namespace App\Services\Transaction;
 
 use App\Models\Business\Branch;
-use Illuminate\Support\Facades\DB;
+use App\Models\Transaction\Acknowledgement;
 use App\Models\Transaction\RevolvingFund;
 use App\Models\Transaction\RevolvingFundSnapshot;
-
-
-
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 
 class RevolvingFundService
 {
-
     protected $branch;
     protected $revolvingFund;
     protected $revolvingFundSnapshot;
@@ -30,6 +28,26 @@ class RevolvingFundService
         return DB::transaction(function () use ($data) {
             $branchId = $data['branch_id'];
             $branch = $this->branch->findOrFail($branchId);
+
+            $acknowledgement = null;
+            if (! empty($data['acknowledgement_id'])) {
+                $acknowledgement = Acknowledgement::query()
+                    ->lockForUpdate()
+                    ->findOrFail($data['acknowledgement_id']);
+
+                if ((int) $acknowledgement->branch_id !== (int) $branchId) {
+                    throw new InvalidArgumentException('Acknowledgement receipt does not belong to this branch.');
+                }
+
+                if ($acknowledgement->status !== 'OPEN') {
+                    throw new InvalidArgumentException('Acknowledgement receipt is no longer OPEN.');
+                }
+
+                if ($acknowledgement->target_fund !== 'REVOLVING') {
+                    throw new InvalidArgumentException('Acknowledgement receipt is not designated for Revolving Fund.');
+                }
+            }
+
             $ceilingAmount = $branch->ceilingAmount->name;
             $replenishedAmount = $data['replenished_amount'];
             $branchCode = $branch->branch_code;
@@ -81,6 +99,10 @@ class RevolvingFundService
 
 
             $rev->revolvingFundSnapshot()->createMany($itemsToInsert);
+
+            if ($acknowledgement !== null) {
+                $acknowledgement->update(['status' => 'CLOSED']);
+            }
 
             return $rev;
         });
